@@ -22,6 +22,9 @@ those who use Smooth: what they will notice, in plain words.
   Notifications.
 - A small badge on the cover shows where the music or video comes from: YouTube, Spotify, JioHotstar, Netflix, Prime Video and more, also
   when it plays in a browser.
+- Start keeps tools, manuals and uninstallers apart: they are under "Tools and extras", below all apps. Search still finds them. Right-click
+  an app and choose "Hide from all apps" to take it off the list; Settings → Search brings it back.
+- Start shows the picture of your Windows account.
 
 ### Fixed
 

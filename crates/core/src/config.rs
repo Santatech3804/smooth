@@ -155,6 +155,8 @@ pub struct General {
     pub win_key: bool,
     pub alt_tab: bool,
     pub media_keys: bool,
+    /// Milliseconds that the second output waits for the first.
+    pub also_delay: u32,
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
     pub clock: Clock,
@@ -318,6 +320,7 @@ impl Default for General {
             win_key: true,
             alt_tab: true,
             media_keys: true,
+            also_delay: 0,
             clips_key: true,
             clock: Clock::Auto,
             week_starts_monday: true,

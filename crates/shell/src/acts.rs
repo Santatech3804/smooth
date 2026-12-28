@@ -332,6 +332,12 @@ impl App {
                 let _ = self.to.audio.send(audio::Cmd::Device(id));
                 self.dirty |= topic::SOUND;
             }
+            Act::Also(id) => {
+                self.st.sound.also = id.clone().map(|id| (id, 0.0));
+                let _ = self.to.audio.send(audio::Cmd::AlsoDelay(self.st.cfg.general.also_delay));
+                let _ = self.to.audio.send(audio::Cmd::Also(id));
+                self.dirty |= topic::SOUND;
+            }
             Act::Mixer => {
                 self.st.mixer ^= true;
                 let _ = self.to.audio.send(audio::Cmd::Watch(self.st.mixer));

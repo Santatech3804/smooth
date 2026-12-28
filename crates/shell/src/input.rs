@@ -529,6 +529,20 @@ impl App {
                 let _ = self.to.audio.send(audio::Cmd::Volume(v));
                 self.dirty |= topic::SOUND;
             }
+            Slide::Also => {
+                if let Some(a) = &mut self.st.sound.also {
+                    a.1 = v;
+                }
+                let _ = self.to.audio.send(audio::Cmd::AlsoVolume(v));
+                self.dirty |= topic::SOUND;
+            }
+            Slide::Delay => {
+                // In tens: nobody hears less.
+                let ms = (v * smooth_platform::twin::MOST as f32 / 10.0).round() as u32 * 10;
+                let _ = self.to.audio.send(audio::Cmd::AlsoDelay(ms));
+                self.set(|c| c.general.also_delay = ms);
+                self.dirty |= topic::SOUND;
+            }
             Slide::App(exe) => {
                 for x in self.st.sound.sessions.iter_mut().filter(|x| x.exe == *exe) {
                     x.volume = v;

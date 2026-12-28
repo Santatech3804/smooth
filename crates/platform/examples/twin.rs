@@ -23,7 +23,7 @@ fn main() {
     let (from, to, end) = (a.0.clone(), b.0.clone(), stop.clone());
     let copy = std::thread::spawn(move || {
         com();
-        twin::copy(&from, &to, &end)
+        twin::copy(&from, &to, &Default::default(), &end)
     });
     println!("tune: {:?}", twin::tune(&a.0, seconds));
     stop.store(true, Relaxed);

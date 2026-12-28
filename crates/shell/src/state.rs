@@ -121,6 +121,9 @@ pub enum Field {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Slide {
     Volume,
+    /// Volume of the second output, and how much later it plays.
+    Also,
+    Delay,
     Brightness(isize),
     App(String),
     Seek,
@@ -214,6 +217,8 @@ pub enum Act {
     Connect(String, bool),
     Disconnect,
     Output(String),
+    /// Play the same there too.
+    Also(Option<String>),
     Mixer,
     Mute,
     MuteApp(String, bool),

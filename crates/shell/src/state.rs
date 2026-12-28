@@ -207,6 +207,8 @@ pub enum Act {
     Wifi(bool),
     RefreshWifi,
     Bluetooth(bool),
+    /// Connect this Bluetooth device, or let go of it.
+    Link(String, bool),
     Connect(String, bool),
     Disconnect,
     Output(String),
@@ -337,12 +339,24 @@ pub enum Pill {
     Volume,
     Toast,
     Shot,
+    /// Headphones have connected.
+    Handoff,
     Code,
     Timer,
     Media,
     /// When it starts, and its title.
     Next(i64, String),
     Idle,
+}
+
+/// Headphones that have just connected, and whose sound can move there.
+#[derive(Clone, Debug)]
+pub struct Handoff {
+    pub id: String,
+    /// Where the sound was before.
+    pub back: String,
+    /// `None`: Windows is still deciding whether to move it by itself.
+    pub until: Option<Instant>,
 }
 
 pub struct State {
@@ -372,6 +386,12 @@ pub struct State {
 
     pub track: Option<os::media::Track>,
     pub players: Vec<os::media::Player>,
+    /// The service behind the track, if it is one we know.
+    pub source: smooth_core::sites::Seen,
+    /// The same for every player, by its key.
+    pub sites: HashMap<u64, smooth_core::sites::Seen>,
+    /// Their pictures, ready to be drawn.
+    pub covers: Vec<(Arc<Pixels>, Rc<Bitmap>)>,
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
     pub levels: [f32; os::audio::BANDS],
     pub sound: os::audio::Sound,
@@ -396,6 +416,7 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
+    pub handoff: Option<Handoff>,
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
@@ -462,6 +483,9 @@ impl State {
             wanted: Default::default(),
             track: None,
             players: vec![],
+            source: Default::default(),
+            sites: Default::default(),
+            covers: vec![],
             cover: None,
             levels: Default::default(),
             sound: Default::default(),
@@ -482,6 +506,7 @@ impl State {
             code: None,
             shot: None,
             volume_until: None,
+            handoff: None,
             tray: vec![],
             weather: None,
             towns: vec![],
@@ -540,6 +565,15 @@ impl State {
         self.clips.iter().position(|id| !kept(id)).filter(|_| self.draft(Field::Clips).trim().is_empty()).unwrap_or(0)
     }
     /// The picture for an app or file, or nothing yet; a missing one is asked for.
+    /// Players to choose from, if there is a choice.
+    pub fn choices(&self) -> Vec<&os::media::Player> {
+        let all: Vec<_> = self.players.iter().filter(|p| !p.title.is_empty()).collect();
+        if all.len() > 1 && self.track.is_some() {
+            all
+        } else {
+            vec![]
+        }
+    }
     pub fn icon(&self, key: &str) -> Option<Rc<Bitmap>> {
         let icons = self.icons.borrow();
         match icons.get(key) {
@@ -602,6 +636,8 @@ impl State {
             Pill::Shot
         } else if toast.is_some() {
             Pill::Toast
+        } else if self.handoff.as_ref().and_then(|h| h.until).is_some_and(|t| t > now) {
+            Pill::Handoff
         } else if self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
         } else if self.timer.is_some() {

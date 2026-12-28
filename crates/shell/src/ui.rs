@@ -78,6 +78,7 @@ pub mod g {
     pub const TODO: char = '\u{E9D5}';
     pub const STASH: char = '\u{F0E3}';
     pub const BOLT: char = '\u{E945}';
+    pub const STAR: char = '\u{E735}';
     pub const SCREEN: char = '\u{E7F4}';
     pub const PLACE: char = '\u{E707}';
     pub const CAST: char = '\u{EC15}';
@@ -384,6 +385,57 @@ impl<'a, 'p> Ui<'a, 'p> {
                 }
             }
             None => self.picture(&app, r),
+        }
+    }
+    /// The picture of what plays with the service in the corner. Without a picture the service is all there is.
+    pub fn playing(&self, r: Rect, radius: f32) {
+        if let Some(t) = &self.st.track {
+            self.art(r, radius, self.st.cover.as_ref().map(|c| &*c.1), &t.app, self.st.source.site);
+        }
+    }
+    pub fn art(&self, r: Rect, radius: f32, cover: Option<&Bitmap>, app: &str, site: Option<&smooth_core::sites::Site>) {
+        let app = || IconRef::App(crate::views::home::player_app(self.st, app));
+        match (cover, site) {
+            (Some(k), _) => {
+                self.p.image(k, r, radius, 1.0);
+                // Small covers need a badge that is large for them, or nobody could tell what it is.
+                let s = (r.h * 0.3).max(16.0).round();
+                let b = rect(r.right() - s + s * 0.2, r.bottom() - s + s * 0.2, s, s);
+                match site {
+                    Some(x) => {
+                        // A rim, so that it stands out from any picture.
+                        self.p.circle(b.cx(), b.cy(), s / 2.0 + (s * 0.08).max(1.5), if self.c.dark { smooth_core::color::rgb(0x111114) } else { Color::WHITE });
+                        self.site(x, b, s / 2.0);
+                    }
+                    None => self.picture(&app(), b),
+                }
+            }
+            (None, Some(x)) => self.site(x, r, radius),
+            (None, None) if r.h < 60.0 => self.picture(&app(), r),
+            (None, None) => {
+                self.p.fill(r, radius, self.c.track);
+                self.picture(&app(), r.center(r.h * 0.48, r.h * 0.48));
+            }
+        }
+    }
+    /// The mark of a service.
+    fn site(&self, x: &smooth_core::sites::Site, r: Rect, radius: f32) {
+        use smooth_core::sites::Mark;
+        self.p.fill(r, radius, x.color);
+        let h = r.h;
+        match x.mark {
+            Mark::Play => self.p.icon(g::PLAY, r, h * 0.5, x.ink),
+            Mark::Star => self.p.icon(g::STAR, r, h * 0.58, x.ink),
+            Mark::Text(s) => self.center(s, r, h * 0.62, 700, x.ink),
+            // Three arcs over each other, as they come from a loudspeaker.
+            Mark::Waves => {
+                for (n, w) in [(0.0, 0.1), (1.0, 0.085), (2.0, 0.07)] {
+                    let (radius, y) = (h * (0.42 - 0.07 * n), r.cy() + h * (0.21 + 0.09 * n));
+                    let half = 0.125 - 0.008 * n;
+                    // An arc starts at the top, so one across it has two halves.
+                    self.p.arc(r.cx(), y, radius, h * w, -half, half, x.ink);
+                }
+            }
         }
     }
     pub fn empty(&self, r: Rect, glyph: char, title: &str, sub: &str) {

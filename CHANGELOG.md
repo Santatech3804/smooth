@@ -3,6 +3,23 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Unreleased
+
+### New
+
+- Headphones and speakers connect and disconnect from the Bluetooth list in quick settings. Other devices can be disconnected there;
+  they connect by themselves when you switch them on.
+- When Bluetooth headphones connect, the pill shows their name and battery. One click moves the sound there, and another moves it back.
+  Turn it off with "New headphones" under Settings → Notifications.
+- When more than one thing plays, the home panel lists them all with their pictures. Click one to control it, or pause it right there. When
+  something else starts to play after yours has stopped, the pill follows it.
+- A small badge on the cover shows where the music or video comes from: YouTube, Spotify, JioHotstar, Netflix, Prime Video and more, also
+  when it plays in a browser.
+
+### Fixed
+
+- The cover of a song or video in a browser shows up also when the browser hands it over late.
+
 ## 0.6.0
 
 ### New

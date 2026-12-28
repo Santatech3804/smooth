@@ -42,7 +42,7 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let h = &st.cfg.home;
     let mut y = PAD + 50.0 + 12.0;
     if h.media && st.track.is_some() {
-        y += 116.0 + 10.0;
+        y += 116.0 + 10.0 + switcher_height(st);
     }
     if h.timer {
         y += 52.0 + 10.0;
@@ -80,6 +80,7 @@ pub fn draw(ui: &mut Ui) {
 
     if h.media && st.track.is_some() {
         media(ui, a.cut_top(116.0));
+        switcher(ui, a.cut_top(switcher_height(st)));
         a.cut_top(10.0);
     }
     if h.timer {
@@ -141,6 +142,14 @@ fn player_target(st: &State, source: &str) -> Option<Act> {
     Some(Act::Launch(st.apps[idx].id.clone()))
 }
 
+/// The id of the app that plays, which is what icons go by. Some players say only what their file is called.
+pub fn player_app(st: &State, source: &str) -> String {
+    match player_target(st, source) {
+        Some(Act::App(id) | Act::Launch(id)) => id,
+        _ => source.into(),
+    }
+}
+
 fn media(ui: &mut Ui, r: Rect) {
     let (st, c) = (ui.st, ui.c);
     let Some(t) = &st.track else { return };
@@ -149,23 +158,13 @@ fn media(ui: &mut Ui, r: Rect) {
     ui.p.fill_gradient(r, 18.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.07))], true);
     let mut a = r.inset(12.0, 12.0);
     let cover = a.cut_left(92.0);
-    match &st.cover {
-        Some(k) => ui.p.image(&k.1, cover, 13.0, 1.0),
-        None => {
-            ui.p.fill(cover, 13.0, c.track);
-            ui.picture(&IconRef::App(t.app.clone()), cover.center(44.0, 44.0));
-        }
-    }
+    ui.playing(cover, 13.0);
     if let Some(act) = &open {
         let s = ui.spot(cover, tr("Open"), 13.0, act.clone());
-        s.detail = t.title.clone();
+        s.detail = st.source.site.map_or(t.title.clone(), |x| format!("{} · {}", t.title, x.name));
     }
     a.cut_left(14.0);
-    let mut top = a.cut_top(40.0);
-    if t.sources > 1 {
-        let b = top.cut_right(30.0);
-        ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::CAST, tr("Another player"), Act::Media(smooth_platform::media::Cmd::Other));
-    }
+    let top = a.cut_top(40.0);
     let artist = if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist };
     ui.text(&t.title, rect(top.x, top.y, top.w, 21.0), 14.5, 600, c.text);
     ui.text(artist, rect(top.x, top.y + 20.0, top.w, 18.0), 12.5, 400, c.dim);
@@ -196,6 +195,38 @@ fn media(ui: &mut Ui, r: Rect) {
     }
     use smooth_platform::media::Cmd;
     transport_keys(ui, keys, t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
+}
+
+const PLAYER: f32 = 50.0;
+fn switcher_height(st: &State) -> f32 {
+    st.choices().len().div_ceil(2) as f32 * (PLAYER + 6.0)
+}
+/// Everything that plays or could go on. A click makes it the one that is controlled; the button stops or
+/// continues it without that.
+fn switcher(ui: &mut Ui, mut a: Rect) {
+    use smooth_platform::media::{Button, Cmd};
+    let (st, c) = (ui.st, ui.c);
+    for row in st.choices().chunks(2) {
+        a.cut_top(6.0);
+        for (p, r) in row.iter().zip(a.cut_top(PLAYER).columns(2, 6.0)) {
+            let site = st.sites.get(&p.key).and_then(|s| s.site);
+            let from = site.map_or_else(|| st.app_name(&player_app(st, &p.app)), |s| s.name.into());
+            ui.p.fill(r, 14.0, if p.current { c.accent.alpha(0.2) } else { c.card });
+            let s = ui.spot(r, &format!("{}, {from}", p.title), 14.0, Act::Media(Cmd::Pick(p.key)));
+            s.role = Role::Radio(p.current);
+            let mut a = r.inset(8.0, 0.0);
+            let cover = p.cover.as_ref().and_then(|x| st.covers.iter().find(|k| std::sync::Arc::ptr_eq(&k.0, x)));
+            ui.art(a.cut_left(34.0).center(34.0, 34.0), 9.0, cover.map(|k| &*k.1), &p.app, site);
+            a.cut_left(11.0);
+            if p.can_play_pause {
+                let (gl, name, b) = if p.playing { (g::PAUSE, tr("Pause"), Button::Pause) } else { (g::PLAY, tr("Play"), Button::Play) };
+                ui.icon_button(a.cut_right(28.0).center(28.0, 28.0), gl, &format!("{name} {}", p.title), Act::Media(Cmd::Preview(p.key, b)));
+                a.cut_right(4.0);
+            }
+            ui.text(&p.title, rect(a.x, a.cy() - 17.0, a.w, 18.0), 12.5, 600, c.text);
+            ui.text(&from, rect(a.x, a.cy() + 1.0, a.w, 16.0), 11.5, 400, if p.playing { c.accent } else { c.dim });
+        }
+    }
 }
 
 pub(super) fn transport_keys(
@@ -428,4 +459,36 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     a.cut_top(8.0);
     let hint = if st.day == today { tr("Add to today: lunch 13:00") } else { tr("Add to this day: lunch 13:00") };
     ui.field(a.cut_top(40.0), Field::Agenda, hint, Some(g::ADD), 13.0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_switcher_only_where_there_is_a_choice() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let p = |key, title: &str| smooth_platform::media::Player { key, title: title.into(), ..Default::default() };
+        st.players = vec![p(1, "Rain"), p(2, ""), p(3, "Snow")];
+        assert_eq!(switcher_height(&st), 0.0);
+        st.track = Some(smooth_platform::media::Track {
+            app: "a".into(),
+            title: "Rain".into(),
+            artist: String::new(),
+            cover: None,
+            playing: true,
+            position: 0.0,
+            duration: 0.0,
+            at: std::time::Instant::now(),
+            can_next: false,
+            can_prev: false,
+            can_seek: false,
+        });
+        // One without a title is no choice.
+        assert_eq!(st.choices().iter().map(|p| p.key).collect::<Vec<_>>(), [1, 3]);
+        assert_eq!(switcher_height(&st), PLAYER + 6.0);
+        st.players.pop();
+        assert_eq!(switcher_height(&st), 0.0);
+    }
 }

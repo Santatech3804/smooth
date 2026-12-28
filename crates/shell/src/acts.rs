@@ -284,6 +284,12 @@ impl App {
                 let _ = self.to.net.send(net::Cmd::BluetoothPower(on));
                 self.dirty |= topic::NET;
             }
+            Act::Link(id, on) => {
+                self.st.net.unlinked = None;
+                self.st.net.linking = Some((id.clone(), on));
+                let _ = self.to.net.send(net::Cmd::Link(id, on));
+                self.dirty |= topic::NET;
+            }
             Act::Connect(ssid, ask) => {
                 if ask {
                     self.st.drafts.insert(Field::WifiPassword, TextBox::default());
@@ -300,6 +306,10 @@ impl App {
             }
             Act::Output(id) => {
                 self.st.sound.device.clone_from(&id);
+                if let Some(t) = self.st.handoff.as_mut().and_then(|h| h.until.as_mut()) {
+                    // Long enough to see it, and to change one's mind.
+                    *t = Instant::now() + crate::app::HANDOFF;
+                }
                 let _ = self.to.audio.send(audio::Cmd::Device(id));
                 self.dirty |= topic::SOUND;
             }

@@ -3,6 +3,14 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Unreleased
+
+### Fixed
+
+- The limits of Claude follow the Claude app also when Windows keeps its data in a folder of its own, as it does for the packaged app.
+  Numbers an earlier installation left behind no longer win.
+- Claude no longer shows 100% left when its last numbers are more than a week old.
+
 ## 0.6.0
 
 ### New

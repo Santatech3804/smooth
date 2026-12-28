@@ -409,12 +409,12 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
     let (link, cfg) = (link.clone(), cfg.clone());
     thread("limits", move || {
         let f = claude_file();
-        let app = claude_app_file();
-        let claude = app.is_some();
+        let app = claude_app_files();
+        let claude = !app.is_empty();
         let mut all = vec![];
         if cfg.claude {
             all.extend(std::fs::read_to_string(&f).ok().and_then(|t| usage::claude(&t, age(&f)?)));
-            all.extend(app.and_then(claude_app));
+            all.extend(claude_app(app));
         }
         let home = cfg.codex.then(codex_home).flatten();
         let codex_since = home.as_ref().and_then(|p| age(&p.join("auth.json")));
@@ -465,23 +465,25 @@ fn fetched(url: &str) -> String {
     text
 }
 type Dated = (std::time::SystemTime, PathBuf);
-/// In the folder of the Claude app: there is one for each edition of it.
-fn claude_app_file() -> Option<Dated> {
-    const NAME: &str = "plan-usage-history.json";
-    let dir = |v: &str| std::env::var_os(v).map(PathBuf::from);
-    let editions = std::fs::read_dir(dir("LOCALAPPDATA")?.join("Claude-Data")).into_iter().flatten().flatten().map(|e| e.path());
-    let files = editions.chain(dir("APPDATA").map(|d| d.join("Claude"))).map(|d| d.join(NAME));
-    files.filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f))).max_by_key(|f| f.0)
+fn claude_app_files() -> Vec<Dated> {
+    let dir = |v: &str| std::env::var_os(v).map(PathBuf::from).unwrap_or_default();
+    let files = usage::claude_app_files(&dir("LOCALAPPDATA"), &dir("APPDATA"));
+    files.into_iter().filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f))).collect()
 }
-fn claude_app(f: Dated) -> Option<Plan> {
-    // It is written a few times an hour and looked at more often.
-    static KEPT: Mutex<Option<(Dated, String)>> = Mutex::new(None);
+fn claude_app(files: Vec<Dated>) -> Vec<Plan> {
+    // They are written a few times an hour and looked at more often.
+    static KEPT: Mutex<Vec<(Dated, String)>> = Mutex::new(vec![]);
     let mut kept = KEPT.lock().unwrap();
-    if kept.as_ref().is_none_or(|k| k.0 != f) {
-        let text = std::fs::read_to_string(&f.1).ok()?;
-        *kept = Some((f, text));
+    kept.retain(|k| files.contains(&k.0));
+    for f in files {
+        if !kept.iter().any(|k| k.0 == f) {
+            // One that cannot be read just now is tried again the next time.
+            if let Ok(text) = std::fs::read_to_string(&f.1) {
+                kept.push((f, text));
+            }
+        }
     }
-    usage::claude_app(&kept.as_ref()?.1, os::util::now())
+    kept.iter().filter_map(|k| usage::claude_app(&k.1, os::util::now())).collect()
 }
 fn codex_home() -> Option<PathBuf> {
     std::env::var_os("CODEX_HOME").filter(|p| !p.is_empty()).map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(".codex")))

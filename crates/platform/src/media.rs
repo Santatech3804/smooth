@@ -1,9 +1,9 @@
 //! What is playing, from whichever app plays it.
 use crate::image::{self, Pixels};
 use crate::Post;
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Foundation::TypedEventHandler;
 use windows::Media::Control::*;
@@ -156,16 +156,30 @@ const TICKS: f64 = 1e7;
 
 fn cover(r: &IRandomAccessStreamReference) -> Option<Pixels> {
     let s = r.OpenReadAsync().ok()?.join().ok()?;
-    let n = s.Size().ok()?;
-    if n == 0 || n > 20_000_000 {
+    let rd = DataReader::CreateDataReader(&s.GetInputStreamAt(0).ok()?).ok()?;
+    // The stream belongs to another program: it may hand over less than was asked for, and not know its size.
+    let mut b = vec![];
+    loop {
+        let n = rd.LoadAsync(256 * 1024).ok()?.join().ok()? as usize;
+        if n == 0 {
+            break;
+        }
+        let at = b.len();
+        if at + n > 20_000_000 {
+            return None;
+        }
+        b.resize(at + n, 0);
+        rd.ReadBytes(&mut b[at..]).ok()?;
+    }
+    if b.is_empty() {
         return None;
     }
-    let rd = DataReader::CreateDataReader(&s.GetInputStreamAt(0).ok()?).ok()?;
-    rd.LoadAsync(n as u32).ok()?.join().ok()?;
-    let mut b = vec![0u8; n as usize];
-    rd.ReadBytes(&mut b).ok()?;
     image::decode(&b, 400).ok()
 }
+
+/// Browsers announce a song first and fetch its picture afterwards, sometimes without another word. So without
+/// a picture there are a few more looks, and then no more until the next song.
+const LOOKS: [u64; 4] = [400, 1000, 2500, 6000];
 
 struct Watch {
     session: Session,
@@ -247,6 +261,8 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
         let mut players = Vec::new();
         let mut sequence = 0;
         let mut all: Vec<Session> = vec![];
+        let mut looks = 0;
+        let mut again: Option<Instant> = None;
         loop {
             if cmd == Cmd::Sessions {
                 all = m.GetSessions().map(|v| v.into_iter().collect()).unwrap_or_default();
@@ -280,6 +296,11 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                 let chosen = picked.as_ref().and_then(|p| all.iter().find(|s| name(s) == *p).cloned()).or_else(|| m.GetCurrentSession().ok());
                 let same = matches!((&watch, &chosen), (Some(w), Some(c)) if w.session == *c);
                 if !same {
+                    // What another player had must not pass for a picture of this one.
+                    if watch.as_ref().map(|w| name(&w.session)) != chosen.as_ref().map(name) {
+                        song = Default::default();
+                    }
+                    (looks, again) = (0, None);
                     watch = chosen.and_then(|c| Watch::new(c, &own).ok());
                     cmd = Cmd::Song;
                 }
@@ -294,28 +315,45 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     _ => Ok(()),
                 };
                 if cmd == Cmd::Song {
+                    again = None;
                     if let Ok(p) = s.TryGetMediaPropertiesAsync().and_then(|a| a.join()) {
                         let title = p.Title().map(|t| t.to_string()).unwrap_or_default();
                         let artist = p.Artist().map(|t| t.to_string()).unwrap_or_default();
-                        let new = p.Thumbnail().ok().and_then(|t| cover(&t));
-                        // Keep the same picture object when nothing changed, so nothing is redrawn.
-                        let keep = song.0 == title && song.1 == artist && song.2.as_deref() == new.as_ref();
-                        if !keep {
-                            song = (title, artist, new.map(Arc::new));
+                        let mut new = p.Thumbnail().ok().and_then(|t| cover(&t)).map(Arc::new);
+                        if song.0 != title || song.1 != artist {
+                            looks = 0;
+                        } else if new.is_none() {
+                            // The picture is being exchanged, or could not be read this once.
+                            new = song.2.clone();
                         }
+                        // Keep the same picture object when nothing changed, so nothing is redrawn.
+                        let keep = song.0 == title && song.1 == artist && song.2.as_deref() == new.as_deref();
+                        if !keep {
+                            song = (title, artist, new);
+                        }
+                    }
+                    if song.2.is_none() && looks < LOOKS.len() {
+                        again = Some(Instant::now() + Duration::from_millis(LOOKS[looks]));
+                        looks += 1;
                     }
                 }
             } else {
                 song = Default::default();
+                again = None;
             }
             let now = watch.as_ref().and_then(|w| read(&w.session, &song, all.len()).ok()).filter(|t| !t.title.is_empty());
             if now != last {
                 last = now.clone();
                 post(now);
             }
-            cmd = match rx.recv() {
+            let next = match again {
+                Some(at) => rx.recv_timeout(at.saturating_duration_since(Instant::now())),
+                None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            };
+            cmd = match next {
                 Ok(c) => c,
-                Err(_) => break,
+                Err(RecvTimeoutError::Timeout) => Cmd::Song,
+                Err(RecvTimeoutError::Disconnected) => break,
             };
             // Players announce every change several times over.
             while cmd == Cmd::Changed {

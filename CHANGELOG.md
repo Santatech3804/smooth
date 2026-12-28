@@ -3,6 +3,19 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Unreleased
+
+### New
+
+- Headphones and speakers connect and disconnect from the Bluetooth list in quick settings. Other devices can be disconnected there;
+  they connect by themselves when you switch them on.
+- A small badge on the cover shows where the music or video comes from: YouTube, Spotify, JioHotstar, Netflix, Prime Video and more, also
+  when it plays in a browser.
+
+### Fixed
+
+- The cover of a song or video in a browser shows up also when the browser hands it over late.
+
 ## 0.6.0
 
 ### New

@@ -155,6 +155,22 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.wins.push(os::wins::Win { hwnd: 401, title: "Northern Lights – The Quiet Hours".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized: true, monitor: 1 });
             What::Windows(id.into())
         }
+        // `playing:Spotify` in the pill and `player:Netflix` in the home panel; with `-` the picture is missing.
+        _ if name.starts_with("playing:") || name.starts_with("player:") => {
+            let (view, site) = name.split_once(':').unwrap_or_default();
+            if site.ends_with('-') {
+                st.cover = None;
+            }
+            let title = format!("Northern Lights - {}", site.trim_end_matches('-'));
+            st.source = Default::default();
+            st.source = st.source.look("MSEdge", "Northern Lights", "The Quiet Hours", &[title]);
+            if view == "player" {
+                What::Home
+            } else {
+                st.timer = None;
+                What::Island(smooth_core::config::Island::Pill)
+            }
+        }
         "carried" => What::Carried(61),
         "quick" => What::Quick(Quick::Main),
         "tray-quick" | "tray-pins" | "tray-bar" => {
@@ -582,6 +598,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         can_seek: true,
         sources: 2,
     });
+    st.source = st.source.look("MSEdge", "Northern Lights", "The Quiet Hours", &["Northern Lights - YouTube".into()]);
     let dev = |id: &str, name: &str, h| os::audio::Device { id: id.into(), name: name.into(), headphones: h };
     let ses = |exe: &str, volume, muted| os::audio::Session { exe: exe.into(), volume, muted, playing: true };
     st.sound = os::audio::Sound {
@@ -592,7 +609,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         sessions: vec![ses(r"C:\Windows\explorer.exe", 0.8, false), ses(r"C:\Windows\notepad.exe", 0.4, true), ses("", 0.5, false)],
     };
     let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };
-    let bt = |n: &str, connected, battery| os::net::Bluetooth { name: n.into(), connected, battery };
+    let bt = |n: &str, connected, battery| os::net::Bluetooth { id: n.into(), name: n.into(), connected, battery, audio: n != "Keyboard", ..Default::default() };
     st.net = os::net::Net {
         online: true,
         name: "Lighthouse".into(),
@@ -604,7 +621,9 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         networks: vec![wifi("Lighthouse", 90, true, true, true), wifi("Harbour Guest", 70, false, false, false), wifi("Library", 40, true, false, false)],
         blocked: false,
         failed: Some("Harbour Guest".into()),
-        devices: vec![bt("Headphones", true, Some(80)), bt("Keyboard", false, None)],
+        devices: vec![bt("Headphones", true, Some(80)), bt("Speaker", false, None), bt("Keyboard", false, None)],
+        linking: None,
+        unlinked: Some(("Speaker".into(), true)),
     };
     st.wifi_ask = Some("Library".into());
     st.battery = Some(os::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: Some(312) });

@@ -207,6 +207,8 @@ pub enum Act {
     Wifi(bool),
     RefreshWifi,
     Bluetooth(bool),
+    /// Connect this Bluetooth device, or let go of it.
+    Link(String, bool),
     Connect(String, bool),
     Disconnect,
     Output(String),
@@ -372,6 +374,8 @@ pub struct State {
 
     pub track: Option<os::media::Track>,
     pub players: Vec<os::media::Player>,
+    /// The service behind the track, if it is one we know.
+    pub source: smooth_core::sites::Seen,
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
     pub levels: [f32; os::audio::BANDS],
     pub sound: os::audio::Sound,
@@ -462,6 +466,7 @@ impl State {
             wanted: Default::default(),
             track: None,
             players: vec![],
+            source: Default::default(),
             cover: None,
             levels: Default::default(),
             sound: Default::default(),

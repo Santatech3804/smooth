@@ -66,6 +66,8 @@ pub enum Tick {
     Files,
     Towns,
     Rescan,
+    /// The page that plays may have its title by now.
+    Source,
     Weather,
     Calendars,
     Github,
@@ -198,6 +200,8 @@ pub struct App {
     // The world outside.
     /// Screens covered by something that is full screen, and those where a window reaches the bar.
     pub covered: Vec<isize>,
+    /// The second look at who plays is due or done.
+    source_again: bool,
     reached: Vec<isize>,
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
@@ -308,6 +312,7 @@ impl App {
             active: false,
             tray_menu: None,
             covered: vec![],
+            source_again: true,
             reached: vec![],
             revealed: None,
             game: false,
@@ -653,6 +658,12 @@ impl App {
                 let _ = self.to.net.send(cmd);
                 self.after(Tick::Rescan, 10_000);
             }
+            Tick::Source => {
+                self.source();
+                if !std::mem::replace(&mut self.source_again, true) {
+                    self.after(Tick::Source, 3000);
+                }
+            }
             Tick::Weather => {
                 if let Some(t) = &self.st.cfg.weather.town {
                     jobs::weather(&self.link, t);
@@ -933,8 +944,16 @@ impl App {
                     }
                     None => st.cover = None,
                 }
+                let id = |t: &Option<media::Track>| t.as_ref().map(|t| (t.app.clone(), t.title.clone(), t.artist.clone()));
+                let new = id(&t) != id(&st.track);
                 st.track = t;
                 self.dirty |= topic::MEDIA;
+                if new {
+                    self.source();
+                    // Pages change their title around the same time, but rarely before.
+                    self.source_again = false;
+                    self.later(Tick::Source, 700);
+                }
             }
             Msg::Levels(v) => {
                 let playing = st.track.as_ref().is_some_and(|t| t.playing);
@@ -1389,6 +1408,21 @@ impl App {
     }
 
     /// Read the list of windows and match them with apps.
+    /// Which service plays? Browsers give only their own name, so the titles of their windows are read.
+    fn source(&mut self) {
+        let st = &mut self.st;
+        let seen = match &st.track {
+            Some(t) => {
+                let titles: Vec<String> = st.wins.iter().filter(|w| smooth_core::sites::may_play(&t.app, &w.aumid, &w.exe)).map(|w| wins::title(w.hwnd)).collect();
+                st.source.look(&t.app, &t.title, &t.artist, &titles)
+            }
+            None => Default::default(),
+        };
+        if seen != st.source {
+            st.source = seen;
+            self.dirty |= topic::MEDIA;
+        }
+    }
     pub fn windows(&mut self) {
         let list = self.lister.list();
         let st = &mut self.st;
@@ -1431,6 +1465,7 @@ impl App {
         }
         st.attention.retain(|h| owner.contains_key(h));
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
+        self.source();
         self.activated();
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
         if matches!(self.panel(), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id)) {

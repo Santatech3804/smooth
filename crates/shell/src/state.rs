@@ -121,6 +121,9 @@ pub enum Field {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Slide {
     Volume,
+    /// Volume of the second output, and how much later it plays.
+    Also,
+    Delay,
     Brightness(isize),
     App(String),
     Seek,
@@ -207,11 +210,15 @@ pub enum Act {
     Wifi(bool),
     RefreshWifi,
     Bluetooth(bool),
+    /// Set up the extension for browsers, or remove it.
+    Browser(bool),
     /// Connect this Bluetooth device, or let go of it.
     Link(String, bool),
     Connect(String, bool),
     Disconnect,
     Output(String),
+    /// Play the same there too.
+    Also(Option<String>),
     Mixer,
     Mute,
     MuteApp(String, bool),
@@ -564,7 +571,11 @@ impl State {
         let kept = |id: &u64| self.stash.get(*id).is_some_and(|i| i.pinned);
         self.clips.iter().position(|id| !kept(id)).filter(|_| self.draft(Field::Clips).trim().is_empty()).unwrap_or(0)
     }
-    /// The picture for an app or file, or nothing yet; a missing one is asked for.
+    /// The picture of a player, ready to be drawn.
+    pub fn drawn(&self, p: &Option<Arc<Pixels>>) -> Option<&Bitmap> {
+        let p = p.as_ref()?;
+        self.covers.iter().find(|k| Arc::ptr_eq(&k.0, p)).map(|k| &*k.1)
+    }
     /// Players to choose from, if there is a choice.
     pub fn choices(&self) -> Vec<&os::media::Player> {
         let all: Vec<_> = self.players.iter().filter(|p| !p.title.is_empty()).collect();
@@ -574,6 +585,7 @@ impl State {
             vec![]
         }
     }
+    /// The picture for an app or file, or nothing yet; a missing one is asked for.
     pub fn icon(&self, key: &str) -> Option<Rc<Bitmap>> {
         let icons = self.icons.borrow();
         match icons.get(key) {

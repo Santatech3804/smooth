@@ -206,6 +206,7 @@ pub struct App {
     pub covered: Vec<isize>,
     /// The second look at who plays is due or done.
     source_again: bool,
+    low: smooth_core::battery::Watch,
     /// The outputs are known, so another one is a new one.
     heard: bool,
     reached: Vec<isize>,
@@ -319,6 +320,7 @@ impl App {
             tray_menu: None,
             covered: vec![],
             source_again: true,
+            low: Default::default(),
             heard: false,
             reached: vec![],
             revealed: None,
@@ -355,6 +357,11 @@ impl App {
         // take_over reserves space after asking Explorer to hide its bar. Reserving it
         // in build would queue a strip helper per screen ahead of that request.
         a.take_over();
+        if a.st.cfg.home.tabs {
+            // Without it the browser is one player, as before.
+            let _ = crate::install::browser_setup();
+            let _ = a.to.media.send(media::Cmd::Browsers);
+        }
         // Everything else arrives while the bar is already there.
         wins::watch(a.link.post(Msg::Windows));
         os::privacy::watch(a.link.post(Msg::InUse));
@@ -563,6 +570,11 @@ impl App {
                 self.dirty |= topic::CLOCK | topic::AGENDA;
                 self.power();
                 self.screen_time();
+                // Headphones do not say how full they are unless they are asked.
+                if self.st.now / 60 % 5 == 0 && self.st.cfg.alerts.battery && self.st.sound.devices.iter().any(|d| d.bluetooth) {
+                    let _ = self.to.net.send(net::Cmd::Devices);
+                }
+                self.low_battery();
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
             }
             Tick::Second => {
@@ -949,10 +961,10 @@ impl App {
         match m {
             Msg::Key(k) => self.key(k),
             Msg::Players(players) => {
-                let named = |v: &[media::Player]| v.iter().map(|p| (p.key, p.title.clone())).collect::<Vec<_>>();
+                let named = |v: &[media::Player]| v.iter().map(|p| (p.key, p.title.clone(), p.page.clone())).collect::<Vec<_>>();
                 let new = named(&players) != named(&st.players);
                 let old = std::mem::take(&mut st.covers);
-                for p in players.iter().filter_map(|p| p.cover.as_ref()) {
+                for p in players.iter().flat_map(|p| [&p.cover, &p.icon]).flatten() {
                     let known = old.iter().find(|c| std::sync::Arc::ptr_eq(&c.0, p)).cloned();
                     st.covers.push(known.unwrap_or_else(|| (p.clone(), Bitmap::new(p.w, p.h, p.bgra.clone()))));
                 }
@@ -992,7 +1004,7 @@ impl App {
             }
             Msg::Sound(s) => {
                 // While a slider is being dragged it knows better.
-                let mine = matches!(&self.grab, crate::input::Grab::Slide(Slide::Volume | Slide::App(_), ..));
+                let mine = matches!(&self.grab, crate::input::Grab::Slide(Slide::Volume | Slide::Also | Slide::App(_), ..));
                 if !mine && st.sound != s {
                     let turned = st.sound.device == s.device && (st.sound.volume, st.sound.muted) != (s.volume, s.muted);
                     let new = std::mem::replace(&mut self.heard, true) && st.cfg.alerts.outputs && arrival(st, &s);
@@ -1015,6 +1027,7 @@ impl App {
                 if st.net != n {
                     st.net = n;
                     self.dirty |= topic::NET | if st.handoff.is_some() { topic::PILL } else { 0 };
+                    self.low_battery();
                 }
             }
             Msg::Screens(v) => {
@@ -1442,6 +1455,19 @@ impl App {
         self.set(|c| (c.bar.pins, c.bar.start_pins) = (bar, start));
     }
 
+    /// Say it when headphones are running out, once there is room for it.
+    fn low_battery(&mut self) {
+        let st = &self.st;
+        let busy = st.handoff.is_some() || st.toast.as_ref().is_some_and(|t| t.until > Instant::now());
+        if !st.cfg.alerts.battery || busy || self.game {
+            return;
+        }
+        let low = &mut self.low;
+        let found = st.net.devices.iter().filter(|d| d.connected && d.audio).find_map(|d| Some((d.name.clone(), d.battery.filter(|b| low.low(&d.id, *b))?)));
+        if let Some((name, percent)) = found {
+            self.say(&name, &tr("Battery is low: {}").replace("{}", &smooth_core::i18n::percent(percent)));
+        }
+    }
     fn new_song(&mut self) {
         self.source();
         // Pages change their title around the same time, but rarely before.
@@ -1451,15 +1477,18 @@ impl App {
     /// Which service plays? Browsers give only their own name, so the titles of their windows are read.
     fn source(&mut self) {
         let st = &mut self.st;
-        let look = |seen: &smooth_core::sites::Seen, app: &str, title: &str, artist: &str| {
+        let look = |seen: &smooth_core::sites::Seen, page: &Option<String>, app: &str, title: &str, artist: &str| {
+            if let Some(host) = page {
+                return smooth_core::sites::Seen::page(host);
+            }
             let titles: Vec<String> = st.wins.iter().filter(|w| smooth_core::sites::may_play(app, &w.aumid, &w.exe)).map(|w| wins::title(w.hwnd)).collect();
             seen.look(app, title, artist, &titles)
         };
         let none = Default::default();
-        let sites: HashMap<u64, _> = st.players.iter().map(|p| (p.key, look(st.sites.get(&p.key).unwrap_or(&none), &p.app, &p.title, &p.artist))).collect();
+        let sites: HashMap<u64, _> = st.players.iter().map(|p| (p.key, look(st.sites.get(&p.key).unwrap_or(&none), &p.page, &p.app, &p.title, &p.artist))).collect();
         // What was found out about a player before it was followed still holds.
         let known = st.players.iter().find(|p| p.current).and_then(|p| sites.get(&p.key));
-        let source = st.track.as_ref().map(|t| look(known.unwrap_or(&st.source), &t.app, &t.title, &t.artist)).unwrap_or_default();
+        let source = st.track.as_ref().map(|t| look(known.unwrap_or(&st.source), &t.page, &t.app, &t.title, &t.artist)).unwrap_or_default();
         if (&source, &sites) != (&st.source, &st.sites) {
             (st.source, st.sites) = (source, sites);
             self.dirty |= topic::MEDIA;

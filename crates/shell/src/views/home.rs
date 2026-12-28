@@ -154,10 +154,12 @@ fn media(ui: &mut Ui, r: Rect) {
     let (st, c) = (ui.st, ui.c);
     let Some(t) = &st.track else { return };
     let tint = music_color(st);
-    let open = player_target(st, &t.app);
+    // A tab can be found again; of others only the program is known.
+    let open = if t.page.is_some() { Some(Act::Media(smooth_platform::media::Cmd::Show)) } else { player_target(st, &t.app) };
     ui.p.fill_gradient(r, 18.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.07))], true);
     let mut a = r.inset(12.0, 12.0);
-    let cover = a.cut_left(92.0);
+    let (cw, ch) = cover_size(st.cover.as_ref().map(|k| &*k.1), 92.0);
+    let cover = a.cut_left(cw).center(cw, ch);
     ui.playing(cover, 13.0);
     if let Some(act) = &open {
         let s = ui.spot(cover, tr("Open"), 13.0, act.clone());
@@ -210,13 +212,18 @@ fn switcher(ui: &mut Ui, mut a: Rect) {
         a.cut_top(6.0);
         for (p, r) in row.iter().zip(a.cut_top(PLAYER).columns(2, 6.0)) {
             let site = st.sites.get(&p.key).and_then(|s| s.site);
-            let from = site.map_or_else(|| st.app_name(&player_app(st, &p.app)), |s| s.name.into());
+            let from = match (site, &p.page) {
+                (Some(s), _) => s.name.to_string(),
+                (None, Some(host)) if !host.is_empty() => host.strip_prefix("www.").unwrap_or(host).into(),
+                _ => st.app_name(&player_app(st, &p.app)),
+            };
             ui.p.fill(r, 14.0, if p.current { c.accent.alpha(0.2) } else { c.card });
             let s = ui.spot(r, &format!("{}, {from}", p.title), 14.0, Act::Media(Cmd::Pick(p.key)));
             s.role = Role::Radio(p.current);
             let mut a = r.inset(8.0, 0.0);
-            let cover = p.cover.as_ref().and_then(|x| st.covers.iter().find(|k| std::sync::Arc::ptr_eq(&k.0, x)));
-            ui.art(a.cut_left(34.0).center(34.0, 34.0), 9.0, cover.map(|k| &*k.1), &p.app, site);
+            let cover = st.drawn(&p.cover);
+            let (cw, ch) = cover_size(cover, 34.0);
+            ui.art(a.cut_left(cw).center(cw, ch), if cw > ch { 7.0 } else { 9.0 }, cover, &p.app, site, st.drawn(&p.icon));
             a.cut_left(11.0);
             if p.can_play_pause {
                 let (gl, name, b) = if p.playing { (g::PAUSE, tr("Pause"), Button::Pause) } else { (g::PLAY, tr("Play"), Button::Play) };
@@ -484,6 +491,9 @@ mod tests {
             can_next: false,
             can_prev: false,
             can_seek: false,
+            rate: 1.0,
+            page: None,
+            icon: None,
         });
         // One without a title is no choice.
         assert_eq!(st.choices().iter().map(|p| p.key).collect::<Vec<_>>(), [1, 3]);

@@ -171,6 +171,38 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 What::Island(smooth_core::config::Island::Pill)
             }
         }
+        // The picture of a video, and the icon of a page we have no mark for.
+        "video" | "pill-video" => {
+            let bgra = (0..180u32).flat_map(|y| (0..320u32).flat_map(move |x| [90 + (x / 3) as u8, 60 + (y / 2) as u8, 200 - (y / 2) as u8, 255])).collect();
+            let p = Pixels { w: 320, h: 180, bgra };
+            let icon = Arc::new(Pixels { w: 32, h: 32, bgra: (0..32 * 32).flat_map(|i| if i / 32 > 8 { [40, 140, 20, 255] } else { [30, 30, 30, 255] }).collect() });
+            st.covers = [&Arc::new(p.clone()), &icon].map(|p| ((*p).clone(), Bitmap::new(p.w, p.h, p.bgra.clone()))).into();
+            st.cover = Some((st.covers[0].0.clone(), st.covers[0].1.clone(), None));
+            st.source = Default::default();
+            for (key, title) in [(1, "Northern Lights"), (2, "Evening news")] {
+                st.players.push(os::media::Player {
+                    key,
+                    app: "MSEdge".into(),
+                    playing: key == 1,
+                    can_play_pause: true,
+                    title: title.into(),
+                    cover: Some(st.covers[0].0.clone()),
+                    current: key == 1,
+                    page: Some("www.radio.example".into()),
+                    icon: Some(icon.clone()),
+                    ..Default::default()
+                });
+            }
+            if let Some(t) = &mut st.track {
+                (t.icon, t.page) = (Some(icon), Some("www.radio.example".into()));
+            }
+            if name == "video" {
+                What::Home
+            } else {
+                (st.timer, st.code) = (None, None);
+                What::Island(smooth_core::config::Island::Pill)
+            }
+        }
         // Several at once, one of them without a picture.
         "players" => {
             let cover = st.track.as_ref().and_then(|t| t.cover.clone());
@@ -184,6 +216,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "carried" => What::Carried(61),
         "quick" => What::Quick(Quick::Main),
+        "sound-both" => {
+            st.sound.also = Some(("b".into(), 0.45));
+            st.cfg.general.also_delay = 40;
+            What::Quick(Quick::Sound)
+        }
         "tray-quick" | "tray-pins" | "tray-bar" => {
             for (id, label) in [
                 ("Microsoft.Windows.Explorer", "Explorer"),
@@ -612,6 +649,9 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         can_next: true,
         can_prev: true,
         can_seek: true,
+        rate: 1.0,
+        page: None,
+        icon: None,
     });
     st.source = st.source.look("MSEdge", "Northern Lights", "The Quiet Hours", &["Northern Lights - YouTube".into()]);
     let dev = |id: &str, name: &str, h| os::audio::Device { id: id.into(), name: name.into(), headphones: h, ..Default::default() };
@@ -622,6 +662,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         device: "a".into(),
         devices: vec![dev("a", "Headphones", true), dev("b", "Desk speakers", false)],
         sessions: vec![ses(r"C:\Windows\explorer.exe", 0.8, false), ses(r"C:\Windows\notepad.exe", 0.4, true), ses("", 0.5, false)],
+        also: None,
     };
     let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };
     let bt = |n: &str, connected, battery| os::net::Bluetooth { id: n.into(), name: n.into(), connected, battery, audio: n != "Keyboard", ..Default::default() };

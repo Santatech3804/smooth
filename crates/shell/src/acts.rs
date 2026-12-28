@@ -147,6 +147,10 @@ impl App {
                         self.dirty |= topic::MEDIA;
                     }
                 }
+                if c == media::Cmd::Show {
+                    self.close(false);
+                    util::let_forward();
+                }
                 let _ = self.to.media.send(c);
             }
             Act::Timer(s) => self.timer(s, false),
@@ -284,6 +288,21 @@ impl App {
                 let _ = self.to.net.send(net::Cmd::BluetoothPower(on));
                 self.dirty |= topic::NET;
             }
+            Act::Browser(on) => {
+                let done = if on {
+                    crate::install::browser_setup()
+                } else {
+                    crate::install::browser_undo();
+                    Ok(())
+                };
+                match done {
+                    Ok(()) => self.set(|c| c.home.tabs = on),
+                    Err(e) => self.say(tr("That did not work"), &e),
+                }
+                if self.st.cfg.home.tabs {
+                    let _ = self.to.media.send(media::Cmd::Browsers);
+                }
+            }
             Act::Link(id, on) => {
                 self.st.net.unlinked = None;
                 self.st.net.linking = Some((id.clone(), on));
@@ -311,6 +330,12 @@ impl App {
                     *t = Instant::now() + crate::app::HANDOFF;
                 }
                 let _ = self.to.audio.send(audio::Cmd::Device(id));
+                self.dirty |= topic::SOUND;
+            }
+            Act::Also(id) => {
+                self.st.sound.also = id.clone().map(|id| (id, 0.0));
+                let _ = self.to.audio.send(audio::Cmd::AlsoDelay(self.st.cfg.general.also_delay));
+                let _ = self.to.audio.send(audio::Cmd::Also(id));
                 self.dirty |= topic::SOUND;
             }
             Act::Mixer => {

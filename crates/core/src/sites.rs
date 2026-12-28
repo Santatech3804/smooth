@@ -77,6 +77,11 @@ fn browser(source: &str) -> Option<&'static str> {
     BROWSERS.iter().find(|(exe, names)| s == *exe || names.iter().any(|n| s.contains(n))).map(|b| b.0)
 }
 
+/// Do these two names mean the same browser?
+pub fn same_browser(a: &str, b: &str) -> bool {
+    browser(a).is_some_and(|x| browser(b) == Some(x))
+}
+
 /// May this window hold the page that plays? Its title is worth reading then.
 pub fn may_play(source: &str, aumid: &str, exe: &str) -> bool {
     let file = exe.rsplit('\\').next().unwrap_or("");
@@ -111,6 +116,10 @@ pub struct Seen {
 }
 
 impl Seen {
+    /// The browser itself has said which page it is.
+    pub fn page(host: &str) -> Seen {
+        Seen { site: by_host(host), sure: true, ..Default::default() }
+    }
     /// Look again: the track has changed, or a window may have a new title. `windows`: titles of those that `may_play`.
     pub fn look(&self, source: &str, title: &str, artist: &str, windows: &[String]) -> Seen {
         let track = (source.to_string(), title.to_string(), artist.to_string());
@@ -213,6 +222,13 @@ mod tests {
     fn a_film_under_another_name() {
         assert_eq!(look("Brave", "Episode 4", "", &["Watch Harbour on JioHotstar - Brave", "News - Brave"]), Some("JioHotstar"));
         assert_eq!(look("Brave", "Episode 4", "", &["Watch Harbour on JioHotstar - Brave", "Rain - YouTube - Brave"]), None);
+    }
+    #[test]
+    fn a_page_by_its_address() {
+        assert_eq!(Seen::page("open.spotify.com").site.unwrap().name, "Spotify");
+        assert!(Seen::page("radio.example").site.is_none());
+        assert!(same_browser("brave.exe", "Brave") && same_browser("firefox.exe", "308046B0AF4A39CB"));
+        assert!(!same_browser("brave.exe", "chrome.exe") && !same_browser("vlc.exe", "vlc.exe"));
     }
     #[test]
     fn whose_windows_to_read() {

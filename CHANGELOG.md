@@ -13,6 +13,13 @@ those who use Smooth: what they will notice, in plain words.
   Turn it off with "New headphones" under Settings → Notifications.
 - When more than one thing plays, the home panel lists them all with their pictures. Click one to control it, or pause it right there. When
   something else starts to play after yours has stopped, the pill follows it.
+- An extension for Brave, Chrome and Edge tells Smooth about every tab that plays, with the icon of its page. Each tab can be paused,
+  skipped and brought to the front on its own. Set it up under Settings → Home panel. Nothing it says leaves your PC.
+- Two outputs can play the same, such as two pairs of Bluetooth headphones. Open Sound in quick settings and choose the plus beside the
+  second one. It has a volume of its own, and a delay in case the two are not in step.
+- Covers of videos keep their wide shape.
+- The pill warns you when Bluetooth headphones have 20% left, and again at 10%. Turn it off with "Low battery" under Settings →
+  Notifications.
 - A small badge on the cover shows where the music or video comes from: YouTube, Spotify, JioHotstar, Netflix, Prime Video and more, also
   when it plays in a browser.
 

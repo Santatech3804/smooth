@@ -72,6 +72,17 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.extend(run.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             v.push(None);
             v.extend(pins.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
+            let (k, hidden) = (id.clone(), st.cfg.search.hidden.contains(id));
+            let act = Act::Set(std::rc::Rc::new(move |c: &mut smooth_core::config::Config| {
+                c.search.hidden.retain(|x| *x != k);
+                if !hidden {
+                    c.search.hidden.push(k.clone());
+                }
+            }));
+            // Only what is in that list can leave it.
+            if st.cfg.search.all_apps && st.app(id).is_some() {
+                v.push(if hidden { i(g::SHOW, tr("Show again"), act) } else { i(g::HIDE, tr("Hide from all apps"), act) });
+            }
             if !gone.is_empty() {
                 v.push(None);
                 v.extend(gone.into_iter().map(|(glyph, label, act)| bad(glyph, label, act)));

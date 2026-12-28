@@ -2,6 +2,7 @@
 use crate::image::{self, Pixels};
 use crate::util::{reg_bytes, reg_keys, reg_text, reg_u32, take};
 use crate::Post;
+use smooth_core::extras::extra;
 use smooth_core::removal::{self, Entries, Entry, Remove};
 use smooth_core::tasks::Shortcut;
 use std::path::{Path, PathBuf};
@@ -28,6 +29,8 @@ pub struct App {
     /// The folder of a package or a game.
     pub place: String,
     pub remove: Remove,
+    /// A tool, a manual or the like: listed below the apps.
+    pub extra: bool,
 }
 
 fn prop(i: &IShellItem2, k: &PROPERTYKEY) -> String {
@@ -59,6 +62,7 @@ fn own_targets(v: Vec<(App, bool)>) -> Vec<App> {
 
 /// Everything in the Start menu's app list.
 pub fn installed() -> Vec<App> {
+    let windows = std::env::var("SystemRoot").unwrap_or_default();
     let read = || -> Result<Vec<(App, bool)>> {
         unsafe {
             let folder: IShellItem = SHGetKnownFolderItem(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, None)?;
@@ -80,6 +84,7 @@ pub fn installed() -> Vec<App> {
                     a.place = get(&PACKAGE_PLACE);
                     a.remove = removable(get(&PACKAGE_NAME));
                 }
+                a.extra = extra(&a.id, &a.name, &a.target, &windows);
                 out.push((a, !get(&PKEY_Link_Arguments).is_empty()));
             }
             Ok(out)
@@ -92,7 +97,7 @@ pub fn installed() -> Vec<App> {
         !(t.starts_with("http") || a.id.starts_with("http") || [".url", ".chm", ".txt", ".pdf", ".html", ".htm", ".rtf"].iter().any(|e| t.ends_with(e)))
     });
     let entries = Entries::new(entries());
-    let windows = std::env::var("SystemRoot").unwrap_or_default().to_lowercase() + "\\";
+    let windows = windows.to_lowercase() + "\\";
     for a in v.iter_mut().filter(|a| !a.id.contains('!')) {
         // What only starts a part of Windows can still have been installed.
         let own = a.target.get(1..3) == Some(":\\") && !a.target.to_lowercase().starts_with(&windows);

@@ -825,6 +825,10 @@ impl App {
             Ev::Visible(on) => {
                 self.screen_time();
                 self.visible = on;
+                // It may have been changed in the settings of Windows.
+                if on && self.st.icons.borrow().contains_key(crate::icons::ME) {
+                    self.to.loader.load(crate::icons::ME.into(), None);
+                }
                 self.dirty |= topic::CLOCK;
             }
             Ev::Power => {

@@ -3,6 +3,7 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
+use smooth_platform::apps::App;
 
 const PAD: f32 = 18.0;
 const COLS: usize = 6;
@@ -20,13 +21,13 @@ pub fn pinned(st: &State) -> Vec<String> {
         None => st.pins().to_vec(),
     }
 }
-/// The apps listed below the pins.
-fn listed(st: &State) -> &[smooth_platform::apps::App] {
-    if st.cfg.search.all_apps {
-        &st.apps
-    } else {
-        &[]
-    }
+/// What is listed below the pins: the apps, and then the tools and papers that came with them.
+fn listed(st: &State) -> [(&'static str, Vec<&App>); 2] {
+    let all = || st.apps.iter().filter(|a| st.cfg.search.all_apps && !st.cfg.search.hidden.contains(&a.id));
+    [(tr("All apps"), all().filter(|a| !a.extra).collect()), (tr("Tools and extras"), all().filter(|a| a.extra).collect())]
+}
+fn listed_height(st: &State) -> f32 {
+    listed(st).iter().filter(|l| !l.1.is_empty()).map(|l| 34.0 + l.1.len().div_ceil(COLS) as f32 * TILE).sum()
 }
 fn searching(st: &State) -> bool {
     !st.draft(Field::Search).trim().is_empty()
@@ -42,7 +43,7 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let pins = pinned(st).len().div_ceil(COLS).clamp(1, 3) as f32;
     let recent = if st.cfg.search.recent { st.recent.len().min(6).div_ceil(2) as f32 } else { 0.0 };
     // Pins, recent files and the beginning of all apps, so that it is clear there is more below.
-    let apps = if listed(st).is_empty() { 0.0 } else { 34.0 + 2.4 * TILE };
+    let apps = listed_height(st).min(34.0 + 2.4 * TILE);
     let list = 30.0 + pins * TILE + if recent > 0.0 { 34.0 + recent * 48.0 } else { 0.0 } + apps;
     (640.0, (PAD + 48.0 + 12.0 + list + 10.0 + 40.0 + PAD).min(ctx.h - 24.0))
 }
@@ -58,18 +59,20 @@ pub fn draw(ui: &mut Ui) {
     }
     let mut foot = a.cut_bottom(40.0);
     a.cut_bottom(10.0);
-    let list = 30.0
-        + pinned(st).len().div_ceil(COLS).max(1) as f32 * TILE
-        + if recent(st) > 0 { 34.0 + recent(st).div_ceil(2) as f32 * 48.0 } else { 0.0 }
-        + if listed(st).is_empty() { 0.0 } else { 34.0 + listed(st).len().div_ceil(COLS) as f32 * TILE };
+    let list = 30.0 + pinned(st).len().div_ceil(COLS).max(1) as f32 * TILE + if recent(st) > 0 { 34.0 + recent(st).div_ceil(2) as f32 * 48.0 } else { 0.0 } + listed_height(st);
     ui.out.body = Some((a, list));
 
     let me = foot.cut_left(260.0);
     let pic = rect(me.x, me.cy() - 15.0, 30.0, 30.0);
-    ui.p.fill(pic, 15.0, c.accent);
     let name = if st.user.is_empty() { &st.cfg.general.name } else { &st.user };
     let initial: String = name.chars().next().unwrap_or('S').to_uppercase().collect();
-    ui.center(&initial, pic, 13.5, 600, c.on_accent);
+    match st.icon(crate::icons::ME) {
+        Some(b) => ui.p.image(&b, pic, 15.0, 1.0),
+        None => {
+            ui.p.fill(pic, 15.0, c.accent);
+            ui.center(&initial, pic, 13.5, 600, c.on_accent);
+        }
+    }
     ui.text(name, rect(pic.right() + 10.0, me.y, me.w - 40.0, me.h), 13.0, 600, c.text);
     ui.spot(me.inset(-4.0, 1.0), tr("Account settings"), 16.0, Act::Url("ms-settings:yourinfo".into()));
     for (gl, l, act) in [
@@ -126,12 +129,12 @@ pub fn body(ui: &mut Ui) {
         }
     }
     // The list takes a moment after the start.
-    if !listed(st).is_empty() {
-        ui.text(tr("All apps"), a.cut_top(34.0).inset(6.0, 0.0), 13.0, 600, c.dim);
-    }
-    for row in listed(st).chunks(COLS) {
-        for (app, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
-            tile(ui, r, &app.id);
+    for (title, apps) in listed(st).iter().filter(|l| !l.1.is_empty()) {
+        ui.text(title, a.cut_top(34.0).inset(6.0, 0.0), 13.0, 600, c.dim);
+        for row in apps.chunks(COLS) {
+            for (app, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
+                tile(ui, r, &app.id);
+            }
         }
     }
 }
@@ -207,5 +210,27 @@ fn results(ui: &mut Ui, mut a: Rect) {
         ui.p.icon(*gl, r.cut_left(18.0), 14.0, if bad { c.bad } else { c.dim });
         r.cut_left(10.0);
         ui.text(l, r, 13.0, 400, if bad { c.bad } else { c.text });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn tools_come_last_and_hidden_apps_not_at_all() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let app = |id: &str, extra| App { id: id.into(), name: id.into(), extra, ..Default::default() };
+        st.apps = vec![app("Brave", false), app("Git FAQs", true), app("Notes", false)];
+        let ids = |st: &State| listed(st).map(|l| l.1.iter().map(|a| a.id.clone()).collect::<Vec<_>>());
+        assert_eq!(ids(&st), [vec!["Brave", "Notes"], vec!["Git FAQs"]]);
+        assert_eq!(listed_height(&st), 2.0 * (34.0 + TILE));
+        st.cfg.search.hidden = vec!["Notes".into(), "Git FAQs".into()];
+        assert_eq!(ids(&st), [vec!["Brave".to_string()], vec![]]);
+        assert_eq!(listed_height(&st), 34.0 + TILE);
+        // Out of the list is not out of reach.
+        assert!(crate::search::results(&st, "notes").iter().any(|h| matches!(&h.act, Act::Launch(id) if id == "Notes")));
+        st.cfg.search.all_apps = false;
+        assert_eq!(listed_height(&st), 0.0);
     }
 }

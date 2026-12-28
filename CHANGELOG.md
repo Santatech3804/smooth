@@ -25,6 +25,9 @@ those who use Smooth: what they will notice, in plain words.
 
 ### Fixed
 
+- The limits of Claude follow the Claude app also when Windows keeps its data in a folder of its own, as it does for the packaged app.
+  Numbers an earlier installation left behind no longer win.
+- Claude no longer shows 100% left when its last numbers are more than a week old.
 - The cover of a song or video in a browser shows up also when the browser hands it over late.
 
 ## 0.6.0

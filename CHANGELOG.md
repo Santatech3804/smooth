@@ -9,6 +9,8 @@ those who use Smooth: what they will notice, in plain words.
 
 - Headphones and speakers connect and disconnect from the Bluetooth list in quick settings. Other devices can be disconnected there;
   they connect by themselves when you switch them on.
+- When Bluetooth headphones connect, the pill shows their name and battery. One click moves the sound there, and another moves it back.
+  Turn it off with "New headphones" under Settings → Notifications.
 - A small badge on the cover shows where the music or video comes from: YouTube, Spotify, JioHotstar, Netflix, Prime Video and more, also
   when it plays in a browser.
 

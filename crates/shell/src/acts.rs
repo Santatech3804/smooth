@@ -306,6 +306,10 @@ impl App {
             }
             Act::Output(id) => {
                 self.st.sound.device.clone_from(&id);
+                if let Some(t) = self.st.handoff.as_mut().and_then(|h| h.until.as_mut()) {
+                    // Long enough to see it, and to change one's mind.
+                    *t = Instant::now() + crate::app::HANDOFF;
+                }
                 let _ = self.to.audio.send(audio::Cmd::Device(id));
                 self.dirty |= topic::SOUND;
             }

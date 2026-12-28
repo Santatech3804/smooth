@@ -56,10 +56,27 @@ impl Bluetooth {
     }
 }
 
-struct Filter {
+pub(crate) struct Filter {
     /// Path of the driver's part, in small letters.
     id: String,
-    container: GUID,
+    /// The same as Windows wrote it.
+    path: String,
+    pub container: GUID,
+}
+impl Filter {
+    pub fn bluetooth(&self) -> bool {
+        self.id.contains("bth")
+    }
+}
+
+/// The driver behind a sound device.
+pub(crate) fn behind(d: &IMMDevice) -> Result<Filter> {
+    unsafe {
+        let id = take(d.Activate::<IDeviceTopology>(CLSCTX_ALL, None)?.GetConnector(0)?.GetDeviceIdConnectedTo()?);
+        let key = PROPERTYKEY { fmtid: DEVPKEY_Device_ContainerId.fmtid, pid: DEVPKEY_Device_ContainerId.pid };
+        let container = d.OpenPropertyStore(STGM_READ).and_then(|p| p.GetValue(&key)).and_then(|v| PropVariantToGUID(&v)).unwrap_or_default();
+        Ok(Filter { id: id.to_lowercase(), path: id, container })
+    }
 }
 
 /// The Bluetooth drivers behind all sound devices, also those that are not connected.
@@ -70,17 +87,14 @@ fn filters() -> Result<Vec<(Filter, IMMDevice)>> {
         let all = e.EnumAudioEndpoints(eAll, DEVICE_STATE(DEVICE_STATEMASK_ALL))?;
         for i in 0..all.GetCount()? {
             let one = || -> Result<(Filter, IMMDevice)> {
-                let d = all.Item(i)?;
-                let id = take(d.Activate::<IDeviceTopology>(CLSCTX_ALL, None)?.GetConnector(0)?.GetDeviceIdConnectedTo()?);
-                let key = PROPERTYKEY { fmtid: DEVPKEY_Device_ContainerId.fmtid, pid: DEVPKEY_Device_ContainerId.pid };
-                let container = d.OpenPropertyStore(STGM_READ).and_then(|p| p.GetValue(&key)).and_then(|v| PropVariantToGUID(&v)).unwrap_or_default();
-                let driver = e.GetDevice(&HSTRING::from(&id))?;
-                Ok((Filter { id: id.to_lowercase(), container }, driver))
+                let f = behind(&all.Item(i)?)?;
+                let driver = e.GetDevice(&HSTRING::from(&f.path))?;
+                Ok((f, driver))
             };
             // One endpoint that cannot be read says nothing about the others.
             if let Ok(f) = one() {
                 // The computer's own sound card is a device as well.
-                if f.0.id.contains("bth") && !out.iter().any(|o| o.0.id == f.0.id) {
+                if f.0.bluetooth() && !out.iter().any(|o| o.0.id == f.0.id) {
                     out.push(f);
                 }
             }
@@ -196,7 +210,7 @@ mod tests {
     #[test]
     fn a_driver_belongs_to_one_device() {
         let d = Bluetooth { address: 0x001a_7dda_7113, container: GUID::from_u128(7), ..Default::default() };
-        let f = |id: &str, c| Filter { id: id.into(), container: GUID::from_u128(c) };
+        let f = |id: &str, c| Filter { id: id.into(), path: id.into(), container: GUID::from_u128(c) };
         assert!(d.owns(&f(r"{2}.\\?\bthenum#{0000110b}#7&0&001a7dda7113_c00000000#", 0)));
         assert!(d.owns(&f(r"{2}.\\?\bthhfenum#bthhfpaudio#8&", 7)));
         assert!(!d.owns(&f(r"{2}.\\?\bthhfenum#bthhfpaudio#8&", 8)));

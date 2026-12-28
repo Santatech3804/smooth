@@ -242,6 +242,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
                     "code" => {}
                     "volume" => st.volume_until = Some(soon),
+                    // Before and after the sound has moved.
+                    "headphones" | "moved" => {
+                        let (id, back) = if mode == "moved" { ("a", "b") } else { ("b", "a") };
+                        st.handoff = Some(Handoff { id: id.into(), back: back.into(), until: Some(soon) });
+                    }
                     "timer" => st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true }),
                     _ => {}
                 }
@@ -599,7 +604,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         sources: 2,
     });
     st.source = st.source.look("MSEdge", "Northern Lights", "The Quiet Hours", &["Northern Lights - YouTube".into()]);
-    let dev = |id: &str, name: &str, h| os::audio::Device { id: id.into(), name: name.into(), headphones: h };
+    let dev = |id: &str, name: &str, h| os::audio::Device { id: id.into(), name: name.into(), headphones: h, ..Default::default() };
     let ses = |exe: &str, volume, muted| os::audio::Session { exe: exe.into(), volume, muted, playing: true };
     st.sound = os::audio::Sound {
         volume: 0.62,

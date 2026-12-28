@@ -17,6 +17,11 @@ pub struct Device {
     pub id: String,
     pub name: String,
     pub headphones: bool,
+    /// Meant for calls.
+    pub headset: bool,
+    pub bluetooth: bool,
+    /// Shared by all outputs of one device; zero if unknown.
+    pub container: u128,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Session {
@@ -128,7 +133,9 @@ impl IAudioSessionEvents_Impl for Listener_Impl {
 fn enumerator() -> Result<IMMDeviceEnumerator> {
     unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
 }
-fn devices(e: &IMMDeviceEnumerator) -> Result<Vec<Device>> {
+/// What an output is connected to never changes, and is slow to find out.
+type Behind = std::collections::HashMap<String, (bool, u128)>;
+fn devices(e: &IMMDeviceEnumerator, known: &mut Behind) -> Result<Vec<Device>> {
     unsafe {
         let c = e.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
         let mut out = vec![];
@@ -137,7 +144,12 @@ fn devices(e: &IMMDeviceEnumerator) -> Result<Vec<Device>> {
             let p = d.OpenPropertyStore(STGM_READ)?;
             let key = PROPERTYKEY { fmtid: DEVPKEY_Device_FriendlyName.fmtid, pid: DEVPKEY_Device_FriendlyName.pid };
             let form = p.GetValue(&PKEY_AudioEndpoint_FormFactor).ok().and_then(|v| u32::try_from(&v).ok()).unwrap_or(1);
-            out.push(Device { id: take(d.GetId()?), name: p.GetValue(&key)?.to_string(), headphones: matches!(form as i32, 3 | 5) });
+            let id = take(d.GetId()?);
+            let (bluetooth, container) = known.get(&id).copied().unwrap_or_else(|| match crate::bluetooth::behind(&d) {
+                Ok(f) => *known.entry(id.clone()).or_insert((f.bluetooth(), f.container.to_u128())),
+                Err(_) => (false, 0),
+            });
+            out.push(Device { id, name: p.GetValue(&key)?.to_string(), headphones: matches!(form as i32, 3 | 5), headset: form == 5, bluetooth, container });
         }
         Ok(out)
     }
@@ -239,6 +251,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
         let mut next = Cmd::Refresh;
         // Taken from the queue, but not yet its turn.
         let mut kept = None;
+        let mut known = Behind::new();
         loop {
             let current = e.GetDefaultAudioEndpoint(eRender, eMultimedia).ok();
             let id = current.as_ref().and_then(|d| d.GetId().ok()).map(take).unwrap_or_default();
@@ -295,7 +308,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                 Cmd::Watch(w) => watch = *w,
                 _ => {}
             }
-            let mut now = Sound { device: id, devices: devices(&e).unwrap_or_default(), ..Default::default() };
+            let mut now = Sound { device: id, devices: devices(&e, &mut known).unwrap_or_default(), ..Default::default() };
             if let Some((d, v, _)) = &open {
                 now.volume = v.GetMasterVolumeLevelScalar().unwrap_or(0.0);
                 now.muted = v.GetMute().is_ok_and(|m| m.as_bool());

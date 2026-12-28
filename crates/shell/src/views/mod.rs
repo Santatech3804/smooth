@@ -138,6 +138,7 @@ pub fn key(st: &State, w: &What) -> Key {
                 Pill::Media => format!("m{}", st.track.as_ref().map_or("", |t| t.title.as_str())),
                 Pill::Shot => format!("s{}", st.shot.map_or(0, |s| s.id)),
                 Pill::Toast => st.toast.as_ref().map_or(String::new(), |t| format!("t{}{}", t.note.id, t.note.title)),
+                Pill::Handoff => st.handoff.as_ref().map_or(String::new(), |h| format!("h{}{}", h.id, h.id == st.sound.device)),
                 p => format!("{p:?}"),
             },
             String::new(),

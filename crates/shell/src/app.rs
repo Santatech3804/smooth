@@ -66,6 +66,8 @@ pub enum Tick {
     Files,
     Towns,
     Rescan,
+    /// Windows had time to move the sound to new headphones by itself.
+    Handoff,
     /// The page that plays may have its title by now.
     Source,
     Weather,
@@ -98,6 +100,8 @@ struct TrayMenu {
 const GIVE_BACK: u32 = 3;
 /// How long a login code is offered.
 const CODE: Duration = Duration::from_secs(45);
+/// How long new headphones are offered.
+pub const HANDOFF: Duration = Duration::from_secs(8);
 /// How often to look for a new version, in milliseconds.
 const LOOK: u64 = 6 * 60 * 60_000;
 
@@ -202,6 +206,8 @@ pub struct App {
     pub covered: Vec<isize>,
     /// The second look at who plays is due or done.
     source_again: bool,
+    /// The outputs are known, so another one is a new one.
+    heard: bool,
     reached: Vec<isize>,
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
@@ -313,6 +319,7 @@ impl App {
             tray_menu: None,
             covered: vec![],
             source_again: true,
+            heard: false,
             reached: vec![],
             revealed: None,
             game: false,
@@ -526,7 +533,8 @@ impl App {
         }
         // When does what the pill shows run out?
         let now = Instant::now();
-        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
+        let ends =
+            [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until), self.st.handoff.as_ref().and_then(|h| h.until)];
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
@@ -591,6 +599,9 @@ impl App {
                     if self.soft && self.panel() == Some(&What::Code) {
                         self.close(false);
                     }
+                }
+                if self.st.handoff.as_ref().and_then(|h| h.until).is_some_and(|t| t <= now) {
+                    self.st.handoff = None;
                 }
                 self.shot_expires();
                 self.dirty |= topic::PILL | topic::NOTES;
@@ -657,6 +668,14 @@ impl App {
                 };
                 let _ = self.to.net.send(cmd);
                 self.after(Tick::Rescan, 10_000);
+            }
+            Tick::Handoff => {
+                if let Some(h) = &mut self.st.handoff {
+                    h.until = Some(Instant::now() + HANDOFF);
+                    // The battery level comes a little after the connection.
+                    let _ = self.to.net.send(net::Cmd::Devices);
+                    self.dirty |= topic::PILL;
+                }
             }
             Tick::Source => {
                 self.source();
@@ -969,8 +988,17 @@ impl App {
                 let mine = matches!(&self.grab, crate::input::Grab::Slide(Slide::Volume | Slide::App(_), ..));
                 if !mine && st.sound != s {
                     let turned = st.sound.device == s.device && (st.sound.volume, st.sound.muted) != (s.volume, s.muted);
+                    let new = std::mem::replace(&mut self.heard, true) && st.cfg.alerts.outputs && arrival(st, &s);
+                    if st.handoff.as_ref().is_some_and(|h| !s.devices.iter().any(|d| d.id == h.id)) {
+                        st.handoff = None;
+                        self.dirty |= topic::PILL;
+                    }
                     st.sound = s;
                     self.dirty |= topic::SOUND;
+                    if new {
+                        let _ = self.to.net.send(net::Cmd::Devices);
+                        self.later(Tick::Handoff, 1200);
+                    }
                     if turned && self.bubble.1.volume(Instant::now()) {
                         self.instead_of_bubble();
                     }
@@ -979,7 +1007,7 @@ impl App {
             Msg::Net(n) => {
                 if st.net != n {
                     st.net = n;
-                    self.dirty |= topic::NET;
+                    self.dirty |= topic::NET | if st.handoff.is_some() { topic::PILL } else { 0 };
                 }
             }
             Msg::Screens(v) => {
@@ -1577,7 +1605,7 @@ impl App {
         let secs = Duration::from_secs(st.cfg.alerts.seconds as u64);
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
-        let shot = st.shot.is_some_and(|s| s.until > now);
+        let shot = st.shot.is_some_and(|s| s.until > now) || st.handoff.as_ref().and_then(|h| h.until).is_some_and(|t| t > now);
         st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
@@ -2276,6 +2304,20 @@ impl App {
 /// While already stepped aside, keep hands off as long as a native Windows shell overlay (Start
 /// menu, Search, Task View) holds foreground focus so a second `Win` press closes the native menu
 /// instead of opening Smooth's bar and Start menu underneath it.
+/// Have headphones come with the new list of outputs? Then they are what is offered.
+fn arrival(st: &mut State, s: &audio::Sound) -> bool {
+    use smooth_core::handoff::{arrived, Output};
+    fn view(v: &[audio::Device]) -> Vec<Output<'_>> {
+        v.iter().map(|d| Output { id: &d.id, bluetooth: d.bluetooth, group: d.container, headset: d.headset }).collect()
+    }
+    let Some(id) = arrived(&view(&st.sound.devices), &view(&s.devices), st.handoff.as_ref().map(|h| h.id.as_str())) else { return false };
+    // Another output of the same headphones: the sound still comes from where it was at first.
+    let kin = |h: &Handoff| s.devices.iter().any(|d| d.id == h.id && d.container != 0 && s.devices.iter().any(|n| n.id == id && n.container == d.container));
+    let back = st.handoff.take().filter(kin).map_or(st.sound.device.clone(), |h| h.back);
+    st.handoff = Some(Handoff { id: id.into(), back, until: None });
+    true
+}
+
 fn step_aside_game(enabled: bool, was_game: bool, covered: bool, front_is_game: bool, front_is_shell_overlay: bool) -> bool {
     enabled && (covered && front_is_game || was_game && front_is_shell_overlay)
 }
@@ -2300,6 +2342,28 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
 mod tests {
     use super::*;
 
+    #[test]
+    fn new_headphones_are_offered_once_windows_has_settled() {
+        let look = util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let out = |id: &str, bluetooth, headset| audio::Device { id: id.into(), name: id.into(), headphones: bluetooth, headset, bluetooth, container: bluetooth as u128 };
+        let sound = |device: &str, devices: Vec<audio::Device>| audio::Sound { device: device.into(), devices, ..Default::default() };
+        let (desk, calls, music) = (out("desk", false, false), out("calls", true, true), out("music", true, false));
+        st.sound = sound("desk", vec![desk.clone()]);
+        let next = sound("calls", vec![desk.clone(), calls.clone()]);
+        assert!(arrival(&mut st, &next));
+        assert!(st.pill() != Pill::Handoff);
+        // The output for music follows, and the way back still leads to the desk.
+        st.sound = next;
+        let next = sound("music", vec![desk, calls, music]);
+        assert!(arrival(&mut st, &next));
+        let h = st.handoff.as_mut().unwrap();
+        assert_eq!((h.id.as_str(), h.back.as_str()), ("music", "desk"));
+        h.until = Some(Instant::now() + HANDOFF);
+        assert!(st.pill() == Pill::Handoff);
+        st.sound = next.clone();
+        assert!(!arrival(&mut st, &next));
+    }
     #[test]
     fn step_aside_survives_native_start_menu_until_focus_leaves() {
         // Enter game mode when a fullscreen game covers a screen.

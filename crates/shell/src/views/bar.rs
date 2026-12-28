@@ -127,6 +127,16 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                 _ => ("T3 Code".into(), st.t3().map_or(Act::Toggle(What::Home), |a| Act::App(a.id.clone()))),
             },
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
+            // Only a click on the words moves the sound away again: this pill is easily hit by one meant for another.
+            Pill::Handoff => {
+                let h = st.handoff.as_ref()?;
+                let (name, _) = headphones(st, h);
+                if st.sound.device == h.id {
+                    (format!("{name}: {}", tr("Sound plays here")), Act::Open(What::Quick(Quick::Sound)))
+                } else {
+                    (format!("{name}: {}", tr("Move sound here")), Act::Output(h.id.clone()))
+                }
+            }
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
@@ -552,6 +562,15 @@ pub fn shot_place(st: &State) -> Option<Rect> {
     Some(rect(SHOT_GAP, (PILL_H - SHOT_H) / 2.0, w, SHOT_H))
 }
 
+/// What new headphones are called, and how full they are.
+fn headphones(st: &State, h: &Handoff) -> (String, Option<u8>) {
+    let Some(d) = st.sound.devices.iter().find(|d| d.id == h.id) else { return Default::default() };
+    match st.net.devices.iter().find(|b| d.container != 0 && b.container.to_u128() == d.container) {
+        Some(b) => (b.name.clone(), b.battery),
+        None => (smooth_core::handoff::short(&d.name).into(), None),
+    }
+}
+
 fn pill(f: &mut Flow, st: &State) {
     let c = f.c;
     match st.pill() {
@@ -689,6 +708,35 @@ fn pill(f: &mut Flow, st: &State) {
                 ui.text(sub, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, c.dim);
             });
             f.gap(20.0);
+        }
+        Pill::Handoff => {
+            let Some(h) = &st.handoff else { return };
+            let (name, battery) = headphones(st, h);
+            let here = st.sound.device == h.id;
+            let mut sub = tr(if here { "Sound plays here" } else { "Connected" }).to_string();
+            if let Some(b) = battery {
+                sub += &format!(" · {}", smooth_core::i18n::percent(b));
+            }
+            f.gap(16.0);
+            f.icon(g::HEADPHONES, 17.0, c.accent);
+            f.gap(11.0);
+            let w = f.sh.measure(&name, 13.0, 600, None).0.max(f.sh.measure(&sub, 11.5, 400, None).0).clamp(60.0, 210.0).ceil() + 2.0;
+            f.add(w, |ui, r| {
+                ui.text(&name, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
+                ui.text(&sub, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, c.dim);
+            });
+            let (label, kind, to) = if here { (tr("Move back"), Kind::Normal, &h.back) } else { (tr("Move sound here"), Kind::Primary, &h.id) };
+            // Where the sound was may be gone, or it never was anywhere else.
+            if !here || h.back != h.id && st.sound.devices.iter().any(|d| d.id == h.back) {
+                f.gap(12.0);
+                let w = f.sh.measure(label, 13.0, 600, None).0.ceil() + 24.0;
+                f.add(w, |ui, r| {
+                    ui.button(r.center(w, 30.0), None, label, kind, Act::Output(to.clone()));
+                });
+                f.gap(8.0);
+            } else {
+                f.gap(18.0);
+            }
         }
         Pill::Code => {
             let Some(k) = &st.code else { return };

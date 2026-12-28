@@ -31,7 +31,7 @@ light up from the point of the click, islands rise to meet the pointer. There is
 three speeds.
 
 **The pill** in the middle shows what matters now: the music with a live sound wave, a running timer, the next event, a
-notification, a volume change, a microphone or camera in use, a login code to copy. Click it and it becomes the home panel:
+notification, a volume change, headphones that have just connected, a microphone or camera in use, a login code to copy. Click it and it becomes the home panel:
 
 - player with seeking, and a badge on the cover for where it plays (YouTube, Spotify, JioHotstar, …); timer and focus mode;
 - stash: the last things you copied, and files you dropped on the pill, ready to be dragged out again into any program;

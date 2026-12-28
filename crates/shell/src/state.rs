@@ -339,12 +339,24 @@ pub enum Pill {
     Volume,
     Toast,
     Shot,
+    /// Headphones have connected.
+    Handoff,
     Code,
     Timer,
     Media,
     /// When it starts, and its title.
     Next(i64, String),
     Idle,
+}
+
+/// Headphones that have just connected, and whose sound can move there.
+#[derive(Clone, Debug)]
+pub struct Handoff {
+    pub id: String,
+    /// Where the sound was before.
+    pub back: String,
+    /// `None`: Windows is still deciding whether to move it by itself.
+    pub until: Option<Instant>,
 }
 
 pub struct State {
@@ -400,6 +412,7 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
+    pub handoff: Option<Handoff>,
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
@@ -487,6 +500,7 @@ impl State {
             code: None,
             shot: None,
             volume_until: None,
+            handoff: None,
             tray: vec![],
             weather: None,
             towns: vec![],
@@ -607,6 +621,8 @@ impl State {
             Pill::Shot
         } else if toast.is_some() {
             Pill::Toast
+        } else if self.handoff.as_ref().and_then(|h| h.until).is_some_and(|t| t > now) {
+            Pill::Handoff
         } else if self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
         } else if self.timer.is_some() {

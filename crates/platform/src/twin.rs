@@ -24,6 +24,8 @@ pub struct Report {
     /// Samples left out and repeated to keep in step.
     pub skipped: u32,
     pub repeated: u32,
+    /// Times a whole piece was left out because too much had piled up.
+    pub jumps: u32,
     /// The least and the most that was in hand, in milliseconds, after the first second.
     pub least: f32,
     pub most: f32,
@@ -102,7 +104,17 @@ pub fn copy(from: &str, to: &str, stop: &AtomicBool) -> Result<Report> {
             if !live && hand < HAND {
                 queue.extend(std::iter::repeat_n(0.0, ((HAND - hand) / 1000.0 * rate) as usize * channels));
             }
-            let n = ((size - waiting) as usize).min(queue.len() / channels);
+            // Both outputs start in their own time, and what piled up until then would stay as a delay for good.
+            let much = ((hand - HAND * 2.0) / 1000.0 * rate) as usize;
+            if hand > HAND * 2.0 {
+                let gone = (much + (HAND / 1000.0 * rate) as usize).min(queue.len() / channels);
+                queue.drain(..gone * channels);
+                r.jumps += 1;
+                continue;
+            }
+            // Only as much as is needed, for what has been handed over cannot be taken back.
+            let room = ((HAND / 1000.0 * rate) as u32).min(size).saturating_sub(waiting);
+            let n = (room as usize).min(queue.len() / channels);
             if n == 0 {
                 continue;
             }

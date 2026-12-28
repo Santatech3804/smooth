@@ -119,6 +119,7 @@ pub fn forget(dir: &Path) {
         let _ = std::fs::remove_file(dir.join(f));
     }
     let _ = std::fs::remove_dir_all(dir.join("calendars"));
+    let _ = std::fs::remove_dir_all(dir.join("browser"));
     // Only goes if nothing is left in it.
     let _ = std::fs::remove_dir(dir);
 }

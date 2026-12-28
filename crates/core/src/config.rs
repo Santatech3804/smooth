@@ -231,6 +231,8 @@ impl Bar {
 #[serde(default)]
 pub struct Home {
     pub media: bool,
+    /// An extension in the browser tells about each tab that plays.
+    pub tabs: bool,
     pub timer: bool,
     pub stash: bool,
     pub todo: bool,
@@ -268,6 +270,8 @@ pub struct Alerts {
     pub shots: bool,
     /// Offer to move the sound when Bluetooth headphones connect.
     pub outputs: bool,
+    /// Say when headphones are running out.
+    pub battery: bool,
     pub muted: Vec<String>,
 }
 
@@ -363,7 +367,7 @@ impl Default for Bar {
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+        Self { media: true, tabs: false, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
     }
 }
 impl Default for WeatherCfg {
@@ -378,7 +382,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, outputs: true, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, outputs: true, battery: true, muted: vec![] }
     }
 }
 impl Default for Games {

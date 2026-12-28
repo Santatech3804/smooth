@@ -1,6 +1,9 @@
-//! What is playing, from whichever app plays it.
+//! What is playing, from whichever app plays it, and from which tab if the browser has our extension.
+use crate::browser::{Tab, Tabs};
 use crate::image::{self, Pixels};
 use crate::Post;
+use smooth_core::sites::same_browser;
+use std::collections::HashMap;
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -26,10 +29,16 @@ pub struct Track {
     pub can_next: bool,
     pub can_prev: bool,
     pub can_seek: bool,
+    /// How fast it plays.
+    pub rate: f64,
+    /// The address of the page, if it is a tab we know.
+    pub page: Option<String>,
+    /// The picture of that page.
+    pub icon: Option<Arc<Pixels>>,
 }
 impl Track {
     pub fn now(&self) -> f64 {
-        let p = self.position + if self.playing { self.at.elapsed().as_secs_f64() } else { 0.0 };
+        let p = self.position + if self.playing { self.at.elapsed().as_secs_f64() * self.rate } else { 0.0 };
         if self.duration > 0.0 {
             p.min(self.duration)
         } else {
@@ -39,11 +48,13 @@ impl Track {
 }
 impl PartialEq for Track {
     fn eq(&self, o: &Self) -> bool {
-        let same_cover = match (&self.cover, &o.cover) {
+        let same = |a: &Option<Arc<Pixels>>, b: &Option<Arc<Pixels>>| match (a, b) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             (a, b) => a.is_none() && b.is_none(),
         };
-        same_cover
+        same(&self.cover, &o.cover)
+            && same(&self.icon, &o.icon)
+            && (self.rate, &self.page) == (o.rate, &o.page)
             && (&self.app, &self.title, &self.artist, self.playing, self.duration, self.can_next, self.can_prev, self.can_seek)
                 == (&o.app, &o.title, &o.artist, o.playing, o.duration, o.can_next, o.can_prev, o.can_seek)
             && (self.now() - o.now()).abs() < 1.5
@@ -65,6 +76,12 @@ pub enum Cmd {
     /// Follow this player.
     Pick(u64),
     Players,
+    /// Listen to the extension in browsers from now on.
+    Browsers,
+    /// It has something new.
+    Tabs,
+    /// Bring the tab that is followed to the front.
+    Show,
     /// It is time to ask for a missing picture again.
     Look,
     Preview(u64, Button),
@@ -92,6 +109,9 @@ pub struct Player {
     pub cover: Option<Arc<Pixels>>,
     /// The one that is followed.
     pub current: bool,
+    /// As in `Track`.
+    pub page: Option<String>,
+    pub icon: Option<Arc<Pixels>>,
 }
 
 /// What a player says about its song.
@@ -166,6 +186,7 @@ impl Transport {
             artist: self.song.artist.clone(),
             cover: self.song.cover.clone(),
             current: current == Some(self.key),
+            ..Default::default()
         })
     }
 
@@ -281,7 +302,50 @@ fn read(s: &Session, song: &Song) -> Result<Track> {
         can_next: c.IsNextEnabled()?,
         can_prev: c.IsPreviousEnabled()?,
         can_seek: c.IsPlaybackPositionEnabled()? && end > 0.0,
+        rate: 1.0,
+        page: None,
+        icon: None,
     })
+}
+
+fn player_of(t: &Tab, current: Option<u64>) -> Player {
+    Player {
+        key: t.key,
+        app: t.app.clone(),
+        playing: t.page.playing,
+        can_play_pause: true,
+        can_prev: t.page.prev,
+        can_next: t.page.next,
+        title: t.page.title.clone(),
+        artist: t.page.artist.clone(),
+        cover: t.cover.clone(),
+        current: current == Some(t.key),
+        page: Some(t.page.host.clone()),
+        icon: t.icon.clone(),
+    }
+}
+fn track_of(t: &Tab) -> Track {
+    Track {
+        app: t.app.clone(),
+        title: t.page.title.clone(),
+        artist: t.page.artist.clone(),
+        cover: t.cover.clone(),
+        playing: t.page.playing,
+        position: t.page.position,
+        duration: t.page.duration,
+        at: t.at,
+        can_next: t.page.next,
+        can_prev: t.page.prev,
+        can_seek: t.page.seek,
+        rate: t.page.rate,
+        page: Some(t.page.host.clone()),
+        icon: t.icon.clone(),
+    }
+}
+/// Which of the tabs of `app` to follow: the one that began last, and rather one that plays than one that is silent.
+fn latest(tabs: &[Tab], began: &HashMap<u64, u64>, app: Option<&str>) -> Option<u64> {
+    let of_app = tabs.iter().filter(|t| app.is_none_or(|a| same_browser(&t.app, a)));
+    of_app.max_by_key(|t| (t.page.playing, began.get(&t.key).copied().unwrap_or(0))).map(|t| t.key)
 }
 
 pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Sender<Cmd> {
@@ -306,7 +370,28 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
         let mut all: Vec<Transport> = Vec::new();
         let mut players: Vec<Player> = Vec::new();
         let mut sequence = 0;
+        // Tabs take the place of the one player that their browser shows to Windows.
+        let tabs = Tabs::default();
+        let mut served = false;
+        let mut pages: Vec<Tab> = Vec::new();
+        let mut began: HashMap<u64, u64> = HashMap::new();
+        let mut followed: Option<u64> = None;
         loop {
+            if cmd == Cmd::Browsers && !std::mem::replace(&mut served, true) {
+                let tx = own.clone();
+                tabs.serve(move || {
+                    let _ = tx.send(Cmd::Tabs);
+                });
+            }
+            if cmd == Cmd::Tabs {
+                let new = tabs.list();
+                began.retain(|k, _| new.iter().any(|t| t.key == *k));
+                for t in new.iter().filter(|t| t.page.playing && !pages.iter().any(|p| p.key == t.key && p.page.playing)) {
+                    sequence += 1;
+                    began.insert(t.key, sequence);
+                }
+                pages = new;
+            }
             if cmd == Cmd::Sessions {
                 let mut old = std::mem::take(&mut all);
                 for s in m.GetSessions().map(|v| v.into_iter().collect::<Vec<_>>()).unwrap_or_default() {
@@ -327,10 +412,22 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     if let Some(p) = all.iter().find(|p| p.key == key) {
                         let _ = p.press(button);
                     }
+                    if pages.iter().any(|t| t.key == key) {
+                        let action = match button {
+                            Button::Previous => "prev",
+                            Button::Play => "play",
+                            Button::Pause => "pause",
+                            Button::Next => "next",
+                        };
+                        tabs.send(key, action, 0.0);
+                    }
                 }
                 Cmd::Pick(key) => {
                     if let Some(t) = all.iter().find(|t| t.key == key) {
                         picked = Some((key, t.app.clone()));
+                    } else if pages.iter().any(|t| t.key == key) {
+                        // Another tab of that browser is no substitute.
+                        picked = Some((key, String::new()));
                     }
                 }
                 Cmd::Song(key) => {
@@ -345,36 +442,58 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
             for t in all.iter_mut().filter(|t| t.song.again.is_some_and(|a| a <= clock)) {
                 t.song.read(&t.session);
             }
+            let list = |all: &[Transport], followed| -> Vec<Player> {
+                let apps = all.iter().filter(|t| !pages.iter().any(|p| same_browser(&p.app, &t.app)));
+                apps.filter_map(|t| t.state(followed).ok()).chain(pages.iter().map(|t| player_of(t, followed))).collect()
+            };
             // Any event can be the first to show it.
             if !matches!(cmd, Cmd::Changed | Cmd::Seek(_) | Cmd::Pick(_)) {
                 if let Some((key, _)) = &picked {
-                    let now: Vec<_> = all.iter().filter_map(|t| t.state(None).ok()).collect();
-                    if overtaken(&players, &now, *key) {
+                    if overtaken(&players, &list(&all, None), *key) {
                         picked = None;
                     }
                 }
             }
             if !matches!(cmd, Cmd::Changed | Cmd::Seek(_)) {
                 // One without a title has nothing to show, and nobody would find the way back from it.
-                let chosen = picked.as_ref().and_then(|(key, app)| all.iter().find(|t| t.key == *key).or_else(|| all.iter().find(|t| t.app == *app))).filter(|t| !t.song.title.is_empty());
-                let chosen = chosen.or_else(|| {
-                    let s = m.GetCurrentSession().ok()?;
-                    all.iter().find(|t| t.session == s).or_else(|| {
-                        let app = s.SourceAppUserModelId().ok()?.to_string();
-                        all.iter().find(|t| t.app == app)
-                    })
+                let chosen = picked.as_ref().and_then(|(key, app)| {
+                    if pages.iter().any(|t| t.key == *key) {
+                        return Some(*key);
+                    }
+                    all.iter().find(|t| t.key == *key).or_else(|| all.iter().find(|t| t.app == *app)).filter(|t| !t.song.title.is_empty()).map(|t| t.key)
                 });
-                if watch.as_ref().map(|w| w.key) != chosen.map(|t| t.key) {
-                    watch = chosen.and_then(|t| Watch::new(t.key, t.session.clone(), &own).ok());
+                followed = chosen.or_else(|| {
+                    let Some(app) = m.GetCurrentSession().and_then(|s| Ok((s.SourceAppUserModelId()?.to_string(), s))).ok() else {
+                        return latest(&pages, &began, None);
+                    };
+                    let (app, s) = app;
+                    let own = || all.iter().find(|t| t.session == s).or_else(|| all.iter().find(|t| t.app == app)).map(|t| t.key);
+                    latest(&pages, &began, Some(&app)).or_else(own)
+                });
+                // The choice may have fallen on a browser that is shown by its tabs.
+                if let Some(t) = all.iter().find(|t| Some(t.key) == followed) {
+                    followed = latest(&pages, &began, Some(&t.app)).or(followed);
                 }
-                let key = watch.as_ref().map(|w| w.key);
-                let next: Vec<_> = all.iter().filter_map(|t| t.state(key).ok()).collect();
+                if watch.as_ref().map(|w| w.key) != followed.filter(|k| all.iter().any(|t| t.key == *k)) {
+                    watch = all.iter().find(|t| Some(t.key) == followed).and_then(|t| Watch::new(t.key, t.session.clone(), &own).ok());
+                }
+                let next = list(&all, followed);
                 if players != next {
                     players = next;
                     post_players(players.clone());
                 }
             }
-            if let Some(w) = &watch {
+            let tab = pages.iter().find(|t| Some(t.key) == followed);
+            if let Some(t) = tab {
+                match cmd {
+                    Cmd::Toggle => tabs.send(t.key, if t.page.playing { "pause" } else { "play" }, 0.0),
+                    Cmd::Next => tabs.send(t.key, "next", 0.0),
+                    Cmd::Prev => tabs.send(t.key, "prev", 0.0),
+                    Cmd::Seek(s) => tabs.send(t.key, "seek", s),
+                    Cmd::Show => tabs.send(t.key, "show", 0.0),
+                    _ => {}
+                }
+            } else if let Some(w) = &watch {
                 let s = &w.session;
                 let _ = match cmd {
                     Cmd::Toggle => s.TryTogglePlayPauseAsync().map(|_| ()),
@@ -384,8 +503,8 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     _ => Ok(()),
                 };
             }
-            let current = watch.as_ref().and_then(|w| all.iter().find(|t| t.key == w.key));
-            let now = current.and_then(|t| read(&t.session, &t.song).ok()).filter(|t| !t.title.is_empty());
+            let of_app = || watch.as_ref().and_then(|w| all.iter().find(|t| t.key == w.key)).and_then(|t| read(&t.session, &t.song).ok());
+            let now = tab.map(track_of).or_else(of_app).filter(|t| !t.title.is_empty());
             if now != last {
                 last = now.clone();
                 post(now);
@@ -423,6 +542,16 @@ mod tests {
         assert!(!overtaken(&[p(1, true), p(2, false)], &[p(1, true), p(2, true)], 1));
         assert!(overtaken(&[p(1, false), p(2, false)], &[p(1, false), p(2, true)], 1));
         assert!(!overtaken(&[p(1, false), p(2, false)], &[p(1, true), p(2, false)], 1));
+    }
+    #[test]
+    fn the_tab_that_began_last() {
+        let t = |key, app: &str, playing| Tab { key, app: app.into(), page: smooth_core::pages::Page { playing, ..Default::default() }, at: Instant::now(), cover: None, icon: None };
+        let tabs = [t(1, "brave.exe", true), t(2, "brave.exe", true), t(3, "brave.exe", false), t(4, "chrome.exe", true)];
+        let began = HashMap::from([(1, 5), (2, 3), (3, 9), (4, 8)]);
+        assert_eq!(latest(&tabs, &began, Some("Brave")), Some(1));
+        assert_eq!(latest(&tabs, &began, None), Some(4));
+        assert_eq!(latest(&tabs, &began, Some("Spotify.exe")), None);
+        assert_eq!(latest(&tabs[2..3], &began, Some("Brave")), Some(3));
     }
     #[test]
     fn a_picture_belongs_to_its_song() {

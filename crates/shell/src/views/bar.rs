@@ -610,8 +610,9 @@ fn pill(f: &mut Flow, st: &State) {
         Pill::Media => {
             let Some(t) = &st.track else { return };
             f.gap(8.0);
-            f.add(30.0, |ui, r| {
-                ui.playing(r.center(30.0, 30.0), 9.0);
+            let (cw, ch) = cover_size(st.cover.as_ref().map(|k| &*k.1), 30.0);
+            f.add(cw, |ui, r| {
+                ui.playing(r.center(cw, ch), if cw > ch { 7.0 } else { 9.0 });
             });
             f.gap(10.0);
             let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;

@@ -294,6 +294,17 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("To do"), "", cfg.home.todo, |c| c.home.todo ^= true);
             l.toggle(tr("Notifications"), "", cfg.home.notifications, |c| c.home.notifications ^= true);
             l.toggle(tr("Calendar"), "", cfg.home.calendar, |c| c.home.calendar ^= true);
+            l.section(tr("Tabs of the browser"));
+            if cfg.home.tabs {
+                let on = st.players.iter().any(|p| p.page.is_some());
+                l.button(tr("Every tab on its own"), if on { tr("Connected") } else { tr("Waits for a tab that plays") }, tr("Remove"), Act::Browser(false));
+                l.button(tr("Extension for the browser"), "", tr("Open folder"), Act::Url(crate::install::extension().to_string_lossy().into_owned()));
+                l.note(tr(
+                    "In Brave, Chrome or Edge open the page of extensions, turn on “Developer mode”, choose “Load unpacked” and pick this folder. What plays is told only to Smooth on this PC.",
+                ));
+            } else {
+                l.button(tr("Every tab on its own"), tr("With an extension: each tab that plays, and the icon of its page"), tr("Set up"), Act::Browser(true));
+            }
             l.section(tr("Focus"));
             l.pick(tr("Length"), "", picks!(cfg.home.focus_minutes, home.focus_minutes; "15" => 15, "25" => 25, "45" => 45, "60" => 60, "90" => 90));
         }
@@ -319,6 +330,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
             l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
             l.toggle(tr("New headphones"), tr("When Bluetooth headphones connect, the pill offers to move the sound there"), cfg.alerts.outputs, |c| c.alerts.outputs ^= true);
+            l.toggle(tr("Low battery"), tr("When headphones have 20% left, and again at 10%"), cfg.alerts.battery, |c| c.alerts.battery ^= true);
             l.section("T3 Code");
             l.pick(
                 tr("Agents"),

@@ -390,31 +390,44 @@ impl<'a, 'p> Ui<'a, 'p> {
     /// The picture of what plays with the service in the corner. Without a picture the service is all there is.
     pub fn playing(&self, r: Rect, radius: f32) {
         if let Some(t) = &self.st.track {
-            self.art(r, radius, self.st.cover.as_ref().map(|c| &*c.1), &t.app, self.st.source.site);
+            self.art(r, radius, self.st.cover.as_ref().map(|c| &*c.1), &t.app, self.st.source.site, self.st.drawn(&t.icon));
         }
     }
-    pub fn art(&self, r: Rect, radius: f32, cover: Option<&Bitmap>, app: &str, site: Option<&smooth_core::sites::Site>) {
+    /// `icon`: that of the page. It says more than a mark of ours.
+    pub fn art(&self, r: Rect, radius: f32, cover: Option<&Bitmap>, app: &str, site: Option<&smooth_core::sites::Site>, icon: Option<&Bitmap>) {
         let app = || IconRef::App(crate::views::home::player_app(self.st, app));
-        match (cover, site) {
-            (Some(k), _) => {
+        match (cover, icon, site) {
+            (Some(k), ..) => {
                 self.p.image(k, r, radius, 1.0);
                 // Small covers need a badge that is large for them, or nobody could tell what it is.
                 let s = (r.h * 0.3).max(16.0).round();
                 let b = rect(r.right() - s + s * 0.2, r.bottom() - s + s * 0.2, s, s);
-                match site {
-                    Some(x) => {
-                        // A rim, so that it stands out from any picture.
-                        self.p.circle(b.cx(), b.cy(), s / 2.0 + (s * 0.08).max(1.5), if self.c.dark { smooth_core::color::rgb(0x111114) } else { Color::WHITE });
+                // A rim, so that it stands out from any picture.
+                let rim = |col| self.p.circle(b.cx(), b.cy(), s / 2.0 + (s * 0.08).max(1.5), col);
+                let dark = if self.c.dark { smooth_core::color::rgb(0x111114) } else { Color::WHITE };
+                match (icon, site) {
+                    (Some(i), _) => {
+                        rim(dark);
+                        // Pages draw their icons for a light ground more often than for a dark one.
+                        self.p.circle(b.cx(), b.cy(), s / 2.0, Color::WHITE);
+                        self.p.image_fit(i, b.center(s * 0.68, s * 0.68), 1.0);
+                    }
+                    (None, Some(x)) => {
+                        rim(dark);
                         self.site(x, b, s / 2.0);
                     }
-                    None => self.picture(&app(), b),
+                    (None, None) => self.picture(&app(), b),
                 }
             }
-            (None, Some(x)) => self.site(x, r, radius),
-            (None, None) if r.h < 60.0 => self.picture(&app(), r),
-            (None, None) => {
+            (None, None, Some(x)) => self.site(x, r, radius),
+            (None, None, None) if r.h < 60.0 => self.picture(&app(), r),
+            (None, i, None) | (None, i, Some(_)) => {
                 self.p.fill(r, radius, self.c.track);
-                self.picture(&app(), r.center(r.h * 0.48, r.h * 0.48));
+                let place = r.center(r.h * 0.48, r.h * 0.48);
+                match i {
+                    Some(i) => self.p.image_fit(i, r.center(r.h * 0.56, r.h * 0.56), 1.0),
+                    None => self.picture(&app(), place),
+                }
             }
         }
     }
@@ -443,6 +456,19 @@ impl<'a, 'p> Ui<'a, 'p> {
         self.p.icon(glyph, rect(a.x, a.y, a.w, 26.0), 22.0, self.c.faint);
         self.center(title, rect(a.x, a.y + 32.0, a.w, 20.0), 13.0, 600, self.c.dim);
         self.center(sub, rect(a.x, a.y + 52.0, a.w, 18.0), 12.0, 400, self.c.faint);
+    }
+}
+
+/// Where a cover goes that may be `h` high: a square, or the shape of a film for those of videos. Pictures of 4:3 count
+/// as such too, for YouTube puts black bars above and below.
+pub fn cover_size(cover: Option<&Bitmap>, h: f32) -> (f32, f32) {
+    match cover {
+        Some(b) if b.w * 10 >= b.h * 13 => {
+            // A little lower, so that it does not look much larger than a square one.
+            let h = (h * 0.86).round();
+            ((h * 16.0 / 9.0).round(), h)
+        }
+        _ => (h, h),
     }
 }
 

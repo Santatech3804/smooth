@@ -147,6 +147,10 @@ impl App {
                         self.dirty |= topic::MEDIA;
                     }
                 }
+                if c == media::Cmd::Show {
+                    self.close(false);
+                    util::let_forward();
+                }
                 let _ = self.to.media.send(c);
             }
             Act::Timer(s) => self.timer(s, false),
@@ -283,6 +287,21 @@ impl App {
                 self.st.net.bluetooth = Some(on);
                 let _ = self.to.net.send(net::Cmd::BluetoothPower(on));
                 self.dirty |= topic::NET;
+            }
+            Act::Browser(on) => {
+                let done = if on {
+                    crate::install::browser_setup()
+                } else {
+                    crate::install::browser_undo();
+                    Ok(())
+                };
+                match done {
+                    Ok(()) => self.set(|c| c.home.tabs = on),
+                    Err(e) => self.say(tr("That did not work"), &e),
+                }
+                if self.st.cfg.home.tabs {
+                    let _ = self.to.media.send(media::Cmd::Browsers);
+                }
             }
             Act::Link(id, on) => {
                 self.st.net.unlinked = None;

@@ -76,7 +76,6 @@ Allow access in Windows settings = Consenti l'accesso nelle impostazioni di Wind
 Open settings = Apri impostazioni
 No notifications = Nessuna notifica
 Enjoy the quiet = Goditi la tranquillità
-Another player = Altro lettore
 Unknown artist = Artista sconosciuto
 Position = Posizione
 Previous = Precedente

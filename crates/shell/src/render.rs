@@ -150,7 +150,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "windows" => What::Windows("Notes".into()),
         "media-preview" | "media-paused" => {
             let id = "MSEdge";
-            st.players.push(os::media::Player { key: 1, app: id.into(), playing: name == "media-preview", can_play_pause: true, can_prev: true, can_next: true });
+            st.players.push(os::media::Player { key: 1, app: id.into(), playing: name == "media-preview", can_play_pause: true, can_prev: true, can_next: true, ..Default::default() });
             st.owner.insert(401, id.into());
             st.wins.push(os::wins::Win { hwnd: 401, title: "Northern Lights – The Quiet Hours".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized: true, monitor: 1 });
             What::Windows(id.into())
@@ -170,6 +170,17 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 st.timer = None;
                 What::Island(smooth_core::config::Island::Pill)
             }
+        }
+        // Several at once, one of them without a picture.
+        "players" => {
+            let cover = st.track.as_ref().and_then(|t| t.cover.clone());
+            st.covers = cover.iter().map(|p| (p.clone(), Bitmap::new(p.w, p.h, p.bgra.clone()))).collect();
+            for (key, title, site, playing) in [(1, "Northern Lights", "YouTube", true), (2, "Harbour in the Rain", "Spotify", false), (3, "Episode 4", "JioHotstar", false)] {
+                let cover = cover.clone().filter(|_| key != 3);
+                st.sites.insert(key, smooth_core::sites::Seen::default().look("MSEdge", title, "", &[format!("{title} - {site}")]));
+                st.players.push(os::media::Player { key, app: "MSEdge".into(), playing, can_play_pause: true, title: title.into(), cover, current: key == 1, ..Default::default() });
+            }
+            What::Home
         }
         "carried" => What::Carried(61),
         "quick" => What::Quick(Quick::Main),
@@ -601,7 +612,6 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         can_next: true,
         can_prev: true,
         can_seek: true,
-        sources: 2,
     });
     st.source = st.source.look("MSEdge", "Northern Lights", "The Quiet Hours", &["Northern Lights - YouTube".into()]);
     let dev = |id: &str, name: &str, h| os::audio::Device { id: id.into(), name: name.into(), headphones: h, ..Default::default() };

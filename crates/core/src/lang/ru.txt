@@ -76,7 +76,6 @@ Allow access in Windows settings = Разрешите доступ в настр
 Open settings = Открыть настройки
 No notifications = Нет уведомлений
 Enjoy the quiet = Вас ничто не отвлекает
-Another player = Другой проигрыватель
 Unknown artist = Неизвестный исполнитель
 Position = Позиция
 Previous = Назад

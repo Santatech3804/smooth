@@ -949,8 +949,18 @@ impl App {
         match m {
             Msg::Key(k) => self.key(k),
             Msg::Players(players) => {
+                let named = |v: &[media::Player]| v.iter().map(|p| (p.key, p.title.clone())).collect::<Vec<_>>();
+                let new = named(&players) != named(&st.players);
+                let old = std::mem::take(&mut st.covers);
+                for p in players.iter().filter_map(|p| p.cover.as_ref()) {
+                    let known = old.iter().find(|c| std::sync::Arc::ptr_eq(&c.0, p)).cloned();
+                    st.covers.push(known.unwrap_or_else(|| (p.clone(), Bitmap::new(p.w, p.h, p.bgra.clone()))));
+                }
                 st.players = players;
                 self.dirty |= topic::PLAYERS;
+                if new {
+                    self.new_song();
+                }
             }
             Msg::Track(t) => {
                 let new = t.as_ref().and_then(|t| t.cover.clone());
@@ -968,10 +978,7 @@ impl App {
                 st.track = t;
                 self.dirty |= topic::MEDIA;
                 if new {
-                    self.source();
-                    // Pages change their title around the same time, but rarely before.
-                    self.source_again = false;
-                    self.later(Tick::Source, 700);
+                    self.new_song();
                 }
             }
             Msg::Levels(v) => {
@@ -1435,22 +1442,30 @@ impl App {
         self.set(|c| (c.bar.pins, c.bar.start_pins) = (bar, start));
     }
 
-    /// Read the list of windows and match them with apps.
+    fn new_song(&mut self) {
+        self.source();
+        // Pages change their title around the same time, but rarely before.
+        self.source_again = false;
+        self.later(Tick::Source, 700);
+    }
     /// Which service plays? Browsers give only their own name, so the titles of their windows are read.
     fn source(&mut self) {
         let st = &mut self.st;
-        let seen = match &st.track {
-            Some(t) => {
-                let titles: Vec<String> = st.wins.iter().filter(|w| smooth_core::sites::may_play(&t.app, &w.aumid, &w.exe)).map(|w| wins::title(w.hwnd)).collect();
-                st.source.look(&t.app, &t.title, &t.artist, &titles)
-            }
-            None => Default::default(),
+        let look = |seen: &smooth_core::sites::Seen, app: &str, title: &str, artist: &str| {
+            let titles: Vec<String> = st.wins.iter().filter(|w| smooth_core::sites::may_play(app, &w.aumid, &w.exe)).map(|w| wins::title(w.hwnd)).collect();
+            seen.look(app, title, artist, &titles)
         };
-        if seen != st.source {
-            st.source = seen;
+        let none = Default::default();
+        let sites: HashMap<u64, _> = st.players.iter().map(|p| (p.key, look(st.sites.get(&p.key).unwrap_or(&none), &p.app, &p.title, &p.artist))).collect();
+        // What was found out about a player before it was followed still holds.
+        let known = st.players.iter().find(|p| p.current).and_then(|p| sites.get(&p.key));
+        let source = st.track.as_ref().map(|t| look(known.unwrap_or(&st.source), &t.app, &t.title, &t.artist)).unwrap_or_default();
+        if (&source, &sites) != (&st.source, &st.sites) {
+            (st.source, st.sites) = (source, sites);
             self.dirty |= topic::MEDIA;
         }
     }
+    /// Read the list of windows and match them with apps.
     pub fn windows(&mut self) {
         let list = self.lister.list();
         let st = &mut self.st;

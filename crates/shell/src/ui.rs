@@ -389,12 +389,15 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
     /// The picture of what plays with the service in the corner. Without a picture the service is all there is.
     pub fn playing(&self, r: Rect, radius: f32) {
-        let Some(t) = &self.st.track else { return };
-        let app = || IconRef::App(crate::views::home::player_app(self.st, &t.app));
-        let site = self.st.source.site;
-        match (&self.st.cover, site) {
+        if let Some(t) = &self.st.track {
+            self.art(r, radius, self.st.cover.as_ref().map(|c| &*c.1), &t.app, self.st.source.site);
+        }
+    }
+    pub fn art(&self, r: Rect, radius: f32, cover: Option<&Bitmap>, app: &str, site: Option<&smooth_core::sites::Site>) {
+        let app = || IconRef::App(crate::views::home::player_app(self.st, app));
+        match (cover, site) {
             (Some(k), _) => {
-                self.p.image(&k.1, r, radius, 1.0);
+                self.p.image(k, r, radius, 1.0);
                 // Small covers need a badge that is large for them, or nobody could tell what it is.
                 let s = (r.h * 0.3).max(16.0).round();
                 let b = rect(r.right() - s + s * 0.2, r.bottom() - s + s * 0.2, s, s);

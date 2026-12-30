@@ -157,26 +157,41 @@ pub fn draw(ui: &mut Ui, card: &Card) {
 }
 
 fn title(ui: &mut Ui, card: &Card) {
-    let (st, a) = (ui.st, ui.p.area());
+    let st = ui.st;
     let text = title_of(st, &card.item);
     let (high, w) = title_fit(st, ui.p.shared(), &card.item);
-    let (x, y) = (a.cx() - w / 2.0, a.cy() - high / 2.0);
-    let size = high / filled(&text);
+    let ink = ui.c.text;
+    // Nothing lies behind it but the wallpaper, which can be dark at one end and light at the other. A thin edge of the
+    // opposite colour keeps every letter apart from it.
+    if card.item.style == CardStyle::Plain && ui.c.edge.is_none() {
+        let edge = if card.light_ink { Color::BLACK } else { Color::WHITE }.alpha(0.22);
+        let by = (high * 0.025).clamp(1.0, 3.0);
+        for k in 0..8 {
+            let (dy, dx) = (k as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+            title_letters(ui, &text, (dx * by, dy * by), (high, w), edge);
+        }
+    }
+    title_letters(ui, &text, (0.0, 0.0), (high, w), ink);
+}
+/// `aside`: how far from the middle of the card.
+fn title_letters(ui: &mut Ui, text: &str, aside: (f32, f32), (high, w): (f32, f32), ink: Color) {
+    let (a, size) = (ui.p.area(), high / filled(text));
+    let (x, y) = (a.cx() - w / 2.0 + aside.0, a.cy() - high / 2.0 + aside.1);
     // The signs follow each other as they do in any language that has them.
     ui.p.verbatim(|| {
-        if letters::can(&text) {
-            return letters::draw(ui.p, &text, x, y, high, ui.c.text);
+        if letters::can(text) {
+            return letters::draw(ui.p, text, x, y, high, ink);
         }
         // Letters that are joined, or that run to the left, stay together.
-        if smooth_compose::reading::reads_rtl(&text) {
-            let wide = rect(0.0, y - size * 0.5, a.w, high + size);
-            return ui.center(&text, wide, size, 600, ui.c.text);
+        if smooth_compose::reading::reads_rtl(text) {
+            let wide = rect(aside.0, y - size * 0.5, a.w, high + size);
+            return ui.center(text, wide, size, 600, ink);
         }
         let mut x = x;
-        for c in spaced(&text) {
+        for c in spaced(text) {
             let w = ui.p.measure(&c, size, 600);
             // Lines of text are centred, capitals sit a little above that.
-            ui.center(&c, rect(x - size, y - size * 0.5, w + 2.0 * size, high + size), size, 600, ui.c.text);
+            ui.center(&c, rect(x - size, y - size * 0.5, w + 2.0 * size, high + size), size, 600, ink);
             x += w + size * 0.09;
         }
     });

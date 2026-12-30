@@ -29,7 +29,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Islands => (g::ISLANDS, tr("Islands")),
         Page::Apps => (g::APPS, tr("Apps and windows")),
         Page::Home => (g::HOME, tr("Home panel")),
-        Page::Notch => ('\u{E90E}', tr("Motion island")),
+        Page::Notch => ('\u{E9D9}', tr("Motion island")),
         Page::Desk => ('\u{E8A9}', tr("Desktop")),
         Page::Quick => (g::SLIDERS, tr("Quick settings")),
         Page::Search => (g::SEARCH, tr("Start and search")),

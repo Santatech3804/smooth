@@ -115,6 +115,8 @@ pub enum Tick {
     Rescan,
     /// Windows had time to move the sound to new headphones by itself.
     Handoff,
+    /// The ring around a browser has been full for long enough.
+    Full,
     /// The page that plays may have its title by now.
     Source,
     /// Switch night light, once the clicks have stopped.
@@ -162,6 +164,8 @@ const PAINT_AGAIN: u32 = 8;
 const GIVE_BACK: u32 = 3;
 /// How long a login code is offered.
 const CODE: Duration = Duration::from_secs(45);
+/// How long the ring around a browser says that a file is complete.
+const FULL: Duration = Duration::from_millis(2600);
 /// How long new headphones are offered.
 pub const HANDOFF: Duration = Duration::from_secs(8);
 /// How long the pill of an upright bar lies there for what has just begun.
@@ -243,6 +247,7 @@ pub struct Services {
     pub power: Sender<power::Pick>,
     pub stats: Sender<Option<stats::Ask>>,
     pub clips: Sender<()>,
+    pub downloads: Sender<os::loads::Cmd>,
     pub loader: Loader,
 }
 impl Services {
@@ -275,11 +280,13 @@ pub struct App {
     pub to: Services,
     pub screens: Vec<Overlay>,
     pub shown: Shown,
-    pub dirty: u32,
+    pub dirty: u64,
     /// How many times something of the network was switched on or off.
     pub switched: u32,
     /// Whether the audio thread keeps an eye on the microphones.
     microphones: bool,
+    /// Whether anybody looks at downloads, and at whose.
+    loads: (bool, Vec<smooth_core::config::DownloadSource>),
     /// What the network thread keeps an eye on.
     watched: net::Watch,
     timers: Vec<(Tick, Instant)>,
@@ -478,6 +485,7 @@ impl App {
             power: power::schemes(link.post(Msg::Schemes)),
             stats: jobs::stats(&link),
             clips: jobs::clips(&link),
+            downloads: os::loads::start(link.post(Msg::Downloads)),
             loader: Loader::new(&link),
         };
         let writer = {
@@ -576,6 +584,7 @@ impl App {
             apps_at: None,
             apps_again: vec![],
             config_at,
+            loads: Default::default(),
             devices: Devices { watched: false, fresh: false, next: Instant::now() },
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
@@ -733,7 +742,7 @@ impl App {
         }
     }
 
-    fn refresh(&mut self, dirty: u32) {
+    fn refresh(&mut self, dirty: u64) {
         let mut failed = false;
         let mut whole = dirty == topic::ALL;
         for s in &mut self.screens {
@@ -826,6 +835,7 @@ impl App {
             self.after(Tick::Clock, 0);
         }
         self.look_at_devices();
+        self.look_at_downloads(widget);
         let mixing = match self.panel() {
             Some(What::Quick(Quick::Sound)) => true,
             Some(What::Quick(Quick::Main)) => self.st.mixer,
@@ -1096,6 +1106,10 @@ impl App {
                 };
                 let _ = self.to.net.send(cmd);
                 self.after(Tick::Rescan, 10_000);
+            }
+            Tick::Full => {
+                self.st.web_full.retain(|f| f.1 > Instant::now());
+                self.dirty |= topic::DOWNLOADS;
             }
             Tick::Handoff => {
                 if let Some(h) = &mut self.st.handoff {
@@ -1799,6 +1813,7 @@ impl App {
             Msg::Copied(c) => self.copied(c),
             Msg::Brought(all, text) => self.brought(all, text),
             Msg::Downloaded(d) => self.downloaded(d),
+            Msg::Downloads(r) => self.downloads(r),
             Msg::Dragged => self.drag_on(),
             Msg::Taken(yes) => self.taken(yes),
             Msg::Unheard(id) => {
@@ -2812,6 +2827,9 @@ impl App {
             Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
         });
         let fresh = self.panel() != Some(&what);
+        if fresh && what == What::Widget(Island::Downloads) {
+            self.st.download_open = None;
+        }
         let was = std::mem::take(&mut self.soft);
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
         self.cover();
@@ -3128,6 +3146,52 @@ impl App {
     }
     pub fn quiet(&self) -> bool {
         self.st.cfg.alerts.do_not_disturb || self.st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none()) || self.shared()
+    }
+    /// Who has to say what is downloading, if anybody wants to know.
+    fn look_at_downloads(&mut self, widget: Option<Island>) {
+        use smooth_core::config::DownloadSource::Browsers;
+        let all = widget == Some(Island::Downloads) || self.shows(|i| i == Island::Downloads);
+        // For the ring around a browser only those are looked at.
+        let ring = self.st.cfg.downloads.ring && self.shows(|i| i == Island::Apps);
+        let mut sources = if all { self.st.cfg.downloads.sources.clone() } else { vec![] };
+        if ring && !sources.contains(&Browsers) {
+            sources.push(Browsers);
+        }
+        let want = (all || ring, sources);
+        if want != self.loads {
+            let _ = self.to.downloads.send(os::loads::Cmd::Sources(want.1.clone()));
+            let _ = self.to.downloads.send(os::loads::Cmd::On(want.0));
+            if !want.0 && !self.st.downloads.is_empty() {
+                // Nobody would say that they are done.
+                self.st.downloads.clear();
+                self.dirty |= topic::DOWNLOADS;
+            }
+            self.loads = want;
+        }
+    }
+    /// What is downloading now, and what has just arrived.
+    fn downloads(&mut self, r: os::loads::Report) {
+        use smooth_core::config::DownloadSource::Browsers;
+        if !self.loads.0 {
+            return;
+        }
+        self.st.downloads = r.all;
+        self.dirty |= topic::DOWNLOADS;
+        for d in r.ready {
+            if d.source == Browsers {
+                // What the pill says about a file comes from its folder.
+                if self.st.cfg.downloads.ring {
+                    self.st.web_full.retain(|f| f.0 != d.from);
+                    self.st.web_full.push((d.from, Instant::now() + FULL));
+                    self.after(Tick::Full, FULL.as_millis() as u64 + 20);
+                }
+            } else if self.st.cfg.alerts.downloads && self.st.cfg.alerts.in_pill && !self.quiet() {
+                self.say(&tr("{} is ready").replace("{}", &d.name), d.from);
+                if let Some(t) = &mut self.st.toast {
+                    t.to = To::Open(crate::views::downloads::place(d.source));
+                }
+            }
+        }
     }
     /// Let the pill say something.
     pub fn toast(&mut self, n: notify::Note) {

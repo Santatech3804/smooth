@@ -385,6 +385,9 @@ pub enum Act {
     Terminal(bool),
     Url(String),
     Reveal(String),
+    /// The details of one download, or all of them again; and pause or go on with one.
+    DownloadShow(Option<String>),
+    DownloadPause(String, bool),
     /// Take a file off the list of those opened last. The file itself stays.
     Unlist(String),
     Copy(String),
@@ -494,6 +497,8 @@ pub enum To {
     Timer(bool),
     /// Something in the calendar, with the address if it is a video call.
     Event(Option<String>),
+    /// Something to open: a folder, or an address of a program.
+    Open(String),
 }
 
 /// What is known about new versions.
@@ -754,6 +759,11 @@ pub struct State {
     pub own: Vec<OwnEvent>,
     pub todos: Vec<Todo>,
     pub stash: Stash,
+    /// What is downloading, and the one of several that is looked at.
+    pub downloads: Vec<os::loads::Download>,
+    pub download_open: Option<String>,
+    /// Browsers that have just got all of a file, and until when that is to be seen.
+    pub web_full: Vec<(&'static str, Instant)>,
     pub screen: ScreenTime,
     pub habits: Habits,
     pub accounts: Vec<Plan>,
@@ -863,7 +873,41 @@ pub struct NoteRow {
     /// All of that sender are listed.
     pub open: bool,
 }
+/// how far a browser is with what it gets.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum WebLoad {
+    /// `None`: it does not know itself how much there will be.
+    Part(Option<f32>),
+    All,
+}
+fn web_load(all: &[os::loads::Download], full: &[(&'static str, Instant)], browser: &str) -> Option<WebLoad> {
+    use smooth_core::config::DownloadSource;
+    let own: Vec<_> = all.iter().filter(|d| d.source == DownloadSource::Browsers && (d.from == browser || d.from == "Browser")).collect();
+    if own.is_empty() {
+        return full.iter().any(|f| f.0 == browser || f.0 == "Browser").then_some(WebLoad::All);
+    }
+    let known: Vec<_> = own.iter().filter_map(|d| Some((d.done, d.total?))).collect();
+    let (done, total) = known.iter().fold((0, 0), |s, d| (s.0 + d.0, s.1 + d.1));
+    // Not all of it before the browser says so.
+    Some(WebLoad::Part((total > 0).then(|| (done as f64 / total as f64).min(0.99) as f32)))
+}
+
 impl State {
+    /// What the ring around this app shows, if it is a browser that gets a file.
+    pub fn web_load(&self, t: &Task) -> Option<WebLoad> {
+        if !self.cfg.downloads.ring {
+            return None;
+        }
+        let browser = t.windows.iter().find_map(|h| os::loads::browser(&self.wins.iter().find(|w| w.hwnd == *h)?.exe))?;
+        web_load(&self.downloads, &self.web_full, browser)
+    }
+    /// The download the panel is about: the only one, or the one that was chosen.
+    pub fn download_shown(&self) -> Option<&os::loads::Download> {
+        match self.downloads.as_slice() {
+            [one] => Some(one),
+            all => all.iter().find(|d| Some(&d.key) == self.download_open.as_ref()),
+        }
+    }
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
@@ -959,6 +1003,9 @@ impl State {
             own: vec![],
             todos: vec![],
             stash: Default::default(),
+            downloads: vec![],
+            download_open: None,
+            web_full: vec![],
             screen: Default::default(),
             habits: Default::default(),
             accounts: vec![],
@@ -1923,5 +1970,19 @@ pub mod tests {
         st.now = d.at(23 * 60 + 30);
         st.own = vec![own("Birthday", d.add(1).at(0))];
         assert_eq!(st.next_event(), None);
+    }
+
+    #[test]
+    fn the_ring_around_a_browser() {
+        use smooth_core::config::DownloadSource;
+        use WebLoad::*;
+        let one = |from: &'static str, done, total| os::loads::Download { done, total, ..os::loads::Download::sample("web:a", DownloadSource::Browsers, from) };
+        assert_eq!(web_load(&[], &[], "Edge"), None);
+        assert_eq!(web_load(&[one("Edge", 25, Some(100))], &[], "Edge"), Some(Part(Some(0.25))));
+        assert_eq!(web_load(&[one("Edge", 25, Some(100))], &[], "Firefox"), None);
+        assert_eq!(web_load(&[one("Edge", 25, None)], &[], "Edge"), Some(Part(None)), "a server that does not say it");
+        assert_eq!(web_load(&[one("Edge", 100, Some(100)), one("Edge", 100, Some(100))], &[], "Edge"), Some(Part(Some(0.99))), "the browser says when it is done");
+        assert_eq!(web_load(&[], &[("Edge", Instant::now())], "Edge"), Some(All));
+        assert_eq!(web_load(&[one("Edge", 1, Some(4))], &[("Edge", Instant::now())], "Edge"), Some(Part(Some(0.25))), "the next one has begun");
     }
 }

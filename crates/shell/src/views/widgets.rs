@@ -46,6 +46,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
+            Island::Downloads => super::downloads::size(st, max),
             Island::Tray => super::quick::tray_size(st, ctx),
             Island::Apps => {
                 let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
@@ -86,6 +87,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
             return;
         }
         What::Widget(Island::Tray) => return super::quick::tray_panel(ui),
+        What::Widget(Island::Downloads) => return super::downloads::draw(ui),
         What::Widget(i) => *i,
         _ => return,
     };
@@ -769,6 +771,9 @@ pub fn body(ui: &mut Ui, w: &What) {
             plan(ui, a.cut_top(plan_height(p, now)), p);
         }
         return;
+    }
+    if *w == What::Widget(Island::Downloads) {
+        return super::downloads::body(ui);
     }
     if *w == What::Widget(Island::Apps) {
         return more_apps(ui);

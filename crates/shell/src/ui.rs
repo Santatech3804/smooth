@@ -209,11 +209,19 @@ pub enum Drawn {
     Mark,
     /// The same as four plain squares.
     Squares,
+    /// How much of a file has come, around the icon of the browser that gets it. `None`: it goes round until that is known.
+    Ring(Option<f32>, Color),
+    /// All of it has: over the icon, with the colour of what is written on it.
+    Full(Color, Color),
 }
 impl Drawn {
     /// Whether it is the sign of Start, which turns while that is open.
     pub fn turns(&self) -> bool {
         matches!(self, Drawn::Mark | Drawn::Squares)
+    }
+    /// Whether it lies around an icon.
+    pub fn around(&self) -> bool {
+        matches!(self, Drawn::Ring(..) | Drawn::Full(..))
     }
 }
 impl PartialEq for Drawn {
@@ -221,6 +229,8 @@ impl PartialEq for Drawn {
         match (self, o) {
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
+            (Drawn::Ring(a, x), Drawn::Ring(b, y)) => a == b && x == y,
+            (Drawn::Full(a, x), Drawn::Full(b, y)) => a == b && x == y,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
             (Drawn::Mark, Drawn::Mark) | (Drawn::Squares, Drawn::Squares) => true,
             _ => false,
@@ -675,11 +685,22 @@ pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
     p.text(&l, r, Ui::style(r.h * 0.5, 600, c.dim, Align::Center));
 }
 
+/// How thick the ring around an icon is.
+pub const RING: f32 = 3.0;
+
 pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     match d {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
+        // What is there of it goes round above this, in the compositor.
+        Drawn::Ring(_, col) => p.arc(r.cx(), r.cy(), (r.w - RING) / 2.0, RING, 0.0, 1.0, col.alpha(0.26)),
+        Drawn::Full(col, ink) => {
+            p.circle(r.cx(), r.cy(), r.w / 2.0, *col);
+            let (all, size) = (smooth_core::i18n::percent(100u32), r.w * 0.31);
+            let w = p.measure(&all, size, 700);
+            p.text(&all, rect(r.cx() - w / 2.0, r.cy() - size, w + 6.0, size * 2.0), Ui::style(size, 700, *ink, smooth_compose::Align::Left));
+        }
         // Four drops around a point, or four squares; the same in every language.
         Drawn::Mark | Drawn::Squares => {
             for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {

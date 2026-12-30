@@ -327,6 +327,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Github => "GitHub",
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
+        Island::Downloads => tr("Downloads"),
         Island::ShowDesktop => tr("Show desktop"),
     }
 }
@@ -388,6 +389,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.drive",
             "bar.adapter",
             "bar.bits",
+            "downloads.ring",
+            "downloads.sources",
             "bar.gpu",
             "bar.card",
             "bar.desktops",
@@ -809,6 +812,14 @@ fn islands(l: &mut List) {
                 picks!(cfg.bar.gpu, bar.gpu; tr("Load") => GpuShows::Load, tr("Video memory") => GpuShows::Memory, tr("Temperature") => GpuShows::Temperature),
             );
         }
+        // Who the downloads island watches.
+        if i == Island::Downloads && now.is_some() {
+            use smooth_core::config::DownloadSource as S;
+            let names = ["Steam", "Epic Games", "EA app", "Ubisoft Connect", "Battle.net", "GOG Galaxy", tr("Microsoft Store and Xbox"), tr("Web browsers")];
+            for (&s, name) in S::ALL.iter().zip(names) {
+                l.switch(name, "", cfg.downloads.sources.contains(&s), Act::Set(Rc::new(move |c| c.downloads.toggle(s))));
+            }
+        }
         if i == Island::Desktops && now.is_some() {
             l.pick(tr("On the desktops island"), "", picks!(cfg.bar.desktops, bar.desktops; tr("Dots") => Desks::Dots, tr("Numbers") => Desks::Numbers));
         }
@@ -821,6 +832,7 @@ fn islands(l: &mut List) {
             picks!(cfg.bar.meters, bar.meters; tr("Full") => Meters::Full, tr("Compact") => Meters::Compact, tr("Only the number") => Meters::Number),
         );
     }
+    l.toggle(tr("Download ring around the browser"), tr("It fills with the download, then says 100%"), cfg.downloads.ring, |c| c.downloads.ring ^= true);
     l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
     l.toggle(tr("An arrow for the other tray icons"), tr("Opens them next to the bar instead of in quick settings"), cfg.bar.tray_arrow, |c| {
         c.bar.tray_arrow ^= true;

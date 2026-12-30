@@ -148,6 +148,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
             // A number alone says neither which limit it is nor whether that much is used or left.
             Island::Ai => Some(s.detail.clone()).filter(|d| !d.is_empty()),
             Island::ShowDesktop => Some(s.label.clone()),
+            Island::Downloads => Some(s.detail.clone()).filter(|d| !d.is_empty()),
             // What was left out, and which number it is.
             i if i.meter() && (upright || st.cfg.bar.meters != Meters::Full) => Some(format!("{} · {}", s.label, s.detail)),
             Island::ScreenTime | Island::Github if upright => Some([s.label.as_str(), &s.detail].join(" · ").trim_end_matches(" · ").into()),
@@ -161,12 +162,12 @@ pub fn draw(ui: &mut Ui, i: Island) {
 }
 
 /// The meters, which need no new picture while what they say stays the same.
-pub fn meters(st: &State) -> [(u32, String); 5] {
+pub fn meters(st: &State) -> [(u64, String); 5] {
     use super::topic::*;
     [(MEMORY, Island::Memory), (CPU, Island::Cpu), (GPU, Island::Gpu), (DISKS, Island::Disk), (TRAFFIC, Island::Network)].map(|(t, i)| (t, detail(st, i, 0)))
 }
 /// Those with a curve. It moves on even then.
-pub fn curves(st: &State) -> u32 {
+pub fn curves(st: &State) -> u64 {
     use super::topic::*;
     match st.cfg.bar.meters {
         _ if st.cfg.bar.edge.upright() => 0,
@@ -225,6 +226,7 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
             all.join(comma())
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::Downloads => super::downloads::words(st),
         Island::Pill if st.pill(monitor) == Pill::Idle => match &st.weather {
             Some(w) if st.cfg.pill.at_rest == AtRest::Weather => degrees(st, w.temp) + comma() + super::widgets::sky_name(w.sky),
             _ => resting(st),
@@ -269,6 +271,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
+        Island::Downloads => w("Downloads"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
         Island::Status | Island::Apps | Island::Tray | Island::Desktops => None,
     }
@@ -558,6 +561,52 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
     f.gap(5.0);
 }
 
+/// One download by its name, several as a number. No room at all while there is none.
+fn downloads(f: &mut Flow, st: &State) {
+    use smooth_platform::loads;
+    let c = f.c;
+    let Some(first) = st.downloads.first() else { return };
+    let many = st.downloads.len() > 1;
+    let sum = loads::Sum::of(&st.downloads);
+    let share = if many { sum.share() } else { first.share() };
+    f.gap(12.0);
+    if f.down {
+        match share {
+            Some(v) => {
+                f.add(24.0, |ui, r| {
+                    ui.p.ring(r.cx(), r.cy(), 11.0, 2.4, v, c.accent, c.track);
+                    ui.p.icon(g::DOWNLOAD, r, 10.0, c.dim);
+                });
+                f.step(6.0);
+                f.sized(&percent(v), &percent(1.0), 11.0, 600, c.text);
+            }
+            None => f.icon(g::DOWNLOAD, 16.0, c.accent),
+        }
+        return f.gap(12.0);
+    }
+    let name = if many { super::downloads::several(st.downloads.len()) } else { first.name.clone() };
+    f.icon(g::DOWNLOAD, 14.0, c.dim);
+    f.gap(8.0);
+    let w = f.wide(&name, 12.5, 600).ceil() + 2.0;
+    f.add(w.min(130.0), |ui, r| ui.text(&name, r, 12.5, 600, c.text));
+    f.gap(10.0);
+    if let Some(v) = share {
+        f.add(64.0, |ui, r| super::downloads::line(ui, rect(r.x, r.cy() - 2.0, r.w, 4.0), v));
+        f.gap(10.0);
+        f.sized(&percent(v), &percent(1.0), 12.5, 600, c.text);
+    }
+    // Without the whole, or with several, the speed says that something happens.
+    if share.is_none() || many {
+        if share.is_some() {
+            f.gap(8.0);
+        }
+        let v = if many { sum.speed } else { first.speed };
+        let text = if v > 0.0 || first.state == loads::State::Running { speed(&st.cfg.bar, v) } else { super::downloads::state_name(first.state).to_string() };
+        f.sized(&text, &speed(&st.cfg.bar, 88.8 * 1048576.0), 12.0, 400, c.dim);
+    }
+    f.gap(14.0);
+}
+
 /// What a virtual desktop is called.
 pub fn desk_name(st: &State, n: usize) -> String {
     match st.desks.all.get(n).map_or("", |d| &d.name) {
@@ -638,6 +687,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
         Island::Desktops => return desks(f, st),
+        Island::Downloads => return downloads(f, st),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {
             f.gap(6.0);
@@ -1092,7 +1142,18 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             if alert {
                 ui.p.fill(cell(r, edge, 36.0, 34.0), 11.0, c.warn.alpha(0.22));
             }
-            if let Some(p) = progress {
+            // A file the browser is getting.
+            let load = st.web_load(t);
+            if let Some(load) = load {
+                let side = (icon.w + 11.0).min(38.0);
+                let (what, draw) = match load {
+                    WebLoad::Part(share) => ("ring", Drawn::Ring(share, c.good)),
+                    WebLoad::All => ("full", Drawn::Full(c.good, if c.good.r * 0.3 + c.good.g * 0.59 + c.good.b * 0.11 > 0.5 { Color::BLACK.alpha(0.86) } else { Color::WHITE })),
+                };
+                ui.out.sprites.push(Sprite { key: format!("{what}:{key}"), r: icon.center(side, side), draw, badge: None, magnify: true });
+            }
+            // The ring says it already.
+            if let Some(p) = progress.filter(|_| load.is_none()) {
                 // The dot grows along a line below it, or next to it from the bottom up. It comes first, since each goes
                 // beneath the ones before.
                 let col = match p.pace {

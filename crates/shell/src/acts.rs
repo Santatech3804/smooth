@@ -706,6 +706,13 @@ impl App {
                 self.dirty |= topic::SEARCH;
                 jobs::forget_recent(&self.link, p);
             }
+            Act::DownloadShow(key) => {
+                self.st.download_open = key;
+                self.dirty |= topic::VIEW;
+            }
+            Act::DownloadPause(key, pause) => {
+                let _ = self.to.downloads.send(smooth_platform::loads::Cmd::Pause(key, pause));
+            }
             Act::Reveal(p) => {
                 self.expect();
                 self.close(false);

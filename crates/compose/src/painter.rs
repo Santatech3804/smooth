@@ -615,6 +615,15 @@ impl<'a> Painter<'a> {
             self.dc.DrawText(text, &f, &r(grow), &b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
         }
     }
+    /// The same, turned clockwise around its middle.
+    pub fn icon_turned(&self, glyph: char, a: Rect, size: f32, col: Color, degrees: f32) {
+        let (b, k, (x, y)) = (self.base, self.scale, self.at(a).center_point());
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        let turned = Matrix3x2 { M11: cos * k, M12: sin * k, M21: -sin * k, M22: cos * k, M31: b.M31 + k * (x - x * cos + y * sin), M32: b.M32 + k * (y - x * sin - y * cos) };
+        unsafe { self.dc.SetTransform(&turned) };
+        self.icon(glyph, a, size, col);
+        unsafe { self.dc.SetTransform(&b) };
+    }
     fn upload(&self, b: &Bitmap) -> Option<ID2D1Bitmap1> {
         let gen = self.gfx.generation();
         if let Some((g, x)) = b.gpu.borrow().as_ref() {
@@ -653,6 +662,18 @@ impl<'a> Painter<'a> {
             let props = D2D1_BITMAP_BRUSH_PROPERTIES1 { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC };
             let bp = D2D1_BRUSH_PROPERTIES { opacity, transform: m };
             if let Ok(br) = self.dc.CreateBitmapBrush(&img, Some(&props), Some(&bp)) {
+                self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: radius, radiusY: radius }, &br);
+            }
+        }
+    }
+    /// The image stretched over `whole`, of which only what lies in `a` is shown.
+    pub fn image_part(&self, b: &Bitmap, whole: Rect, a: Rect, radius: f32, opacity: f32) {
+        let Some(img) = self.upload(b).filter(|_| self.sees(a)) else { return };
+        let (whole, a) = (self.at(whole), self.at(a));
+        let m = Matrix3x2 { M11: whole.w / b.w as f32, M12: 0.0, M21: 0.0, M22: whole.h / b.h as f32, M31: whole.x, M32: whole.y };
+        unsafe {
+            let props = D2D1_BITMAP_BRUSH_PROPERTIES1 { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_INTERPOLATION_MODE_LINEAR };
+            if let Ok(br) = self.dc.CreateBitmapBrush(&img, Some(&props), Some(&D2D1_BRUSH_PROPERTIES { opacity, transform: m })) {
                 self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: radius, radiusY: radius }, &br);
             }
         }

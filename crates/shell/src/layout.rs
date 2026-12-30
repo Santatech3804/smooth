@@ -39,7 +39,9 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let bar = &st.cfg.bar;
     let (edge, margin) = (bar.edge, bar.distance);
     let (width, grown) = (edge.turn((ctx.w, ctx.h)).0, grown.filter(|_| !edge.upright()));
-    let order: Vec<_> = st.islands_on(ctx.monitor).collect();
+    // That of the downloads is only there while there are some, or while it is open.
+    let some = |i: &Island| *i != Island::Downloads || !st.downloads.is_empty() || grown.is_some_and(|g| g.0 == *i);
+    let order: Vec<_> = st.islands_on(ctx.monitor).filter(some).collect();
     let at = |i: Island| order.iter().position(|o| *o == i).unwrap_or(0);
     let from_pill = |i: Island| at(i).abs_diff(at(Island::Pill));
     let long = |ctx: Ctx, i: Island| match i {

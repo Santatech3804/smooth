@@ -62,6 +62,16 @@ pub enum Tick {
     Second,
     /// Something of the island at the top of the screen is due.
     Notch,
+    /// A clock on the desktop shows seconds.
+    Desk,
+    /// Do the cards still lie right on the desktop?
+    DeskOrder,
+    /// Nobody has clicked a second time.
+    DeskAsk,
+    /// Keep what was typed into a note.
+    DeskKeep,
+    /// See whether the blur of an idle computer is still right.
+    Mist,
     /// The next second on the clock of the bar.
     Clock,
     Stats,
@@ -288,6 +298,8 @@ pub struct App {
     /// How many times something of the network was switched on or off.
     pub switched: u32,
     pub notch: crate::notch::Notch,
+    pub desk: crate::desk::Desk,
+    pub mist: crate::mist::Mist,
     /// What the thread for calls was told last: who uses a microphone, and whether anybody looks.
     voice_told: (Vec<String>, (bool, bool)),
     /// Whether the audio thread keeps an eye on the microphones.
@@ -514,6 +526,8 @@ impl App {
             dirty: topic::ALL,
             switched: 0,
             notch: Default::default(),
+            desk: Default::default(),
+            mist: Default::default(),
             voice_told: Default::default(),
             microphones: false,
             watched: Default::default(),
@@ -639,6 +653,8 @@ impl App {
             a.at(t, now);
         }
         a.notch_calls();
+        a.desk_sync();
+        a.idle_wish();
         a.look_at_keyboard();
         a.look_for_drives();
         a.arrived();
@@ -781,6 +797,7 @@ impl App {
             self.after(Tick::Restyle, 250 << self.unpainted);
             self.unpainted += 1;
         }
+        self.desk_refresh(dirty);
         self.notch_refresh();
         self.take_off();
         if std::mem::take(&mut self.reveal) {
@@ -850,7 +867,7 @@ impl App {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
         };
-        if let Some(ms) = measure_every(self.shows(Island::meter), widget.is_some_and(Island::meter), self.game, self.looks) {
+        if let Some(ms) = measure_every(self.shows(Island::meter) || self.desk.shows(smooth_core::desk::Kind::System), widget.is_some_and(Island::meter), self.game, self.looks) {
             if !self.waiting(Tick::Stats) {
                 self.after(Tick::Stats, ms);
             }
@@ -1002,7 +1019,7 @@ impl App {
                 let (disk, gpu) = (self.shows(|i| i == Island::Disk), self.shows(|i| i == Island::Gpu));
                 let (disks, card) = (widget == Some(Island::Disk), widget == Some(Island::Gpu));
                 let ask = stats::Ask {
-                    disks: disks || disk,
+                    disks: disks || disk || self.desk.shows(smooth_core::desk::Kind::System),
                     disk_activity: disks || disk && self.st.cfg.bar.disk == DiskShows::Activity,
                     adapter: self.st.cfg.bar.adapter.clone(),
                     gpu: card || gpu,
@@ -1019,6 +1036,17 @@ impl App {
                 let _ = self.to.stats.send(Some(ask));
             }
             Tick::Notch => self.notch_tick(),
+            Tick::Desk => self.desk_tick(),
+            Tick::Mist => self.mist(),
+            Tick::DeskOrder => {
+                self.desk_order();
+                self.desk_look();
+            }
+            Tick::DeskAsk => {
+                self.st.desk.asked = None;
+                self.dirty |= topic::VIEW;
+            }
+            Tick::DeskKeep => self.keep_note(false),
             Tick::Song => {
                 let t = self.next_track.take();
                 self.track(t);
@@ -1230,7 +1258,11 @@ impl App {
                 self.reserve();
                 self.look_around();
             }
-            Tick::Display => self.rebuild(),
+            Tick::Display => {
+                self.mist.clear();
+                self.rebuild();
+                self.desk_sync();
+            }
             // Not while Explorer still has a screen to go.
             Tick::Rooms if !taskbar::calm(Duration::from_millis(100)) => self.after(Tick::Rooms, 100),
             Tick::Rooms => self.rooms.follow(),
@@ -1270,7 +1302,7 @@ impl App {
     // What the system says.
 
     fn event(&mut self, e: Ev) {
-        if self.notch_event(&e) {
+        if self.desk_event(&e) || self.notch_event(&e) {
             return;
         }
         match e {
@@ -1296,7 +1328,7 @@ impl App {
                     if here(&self.shown.menu) {
                         self.close_menu();
                     }
-                    if matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) {
+                    if matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) && self.st.desk.writing.is_none() {
                         // What is typed now goes elsewhere.
                         self.set_field(None);
                     }
@@ -1348,6 +1380,8 @@ impl App {
             Ev::Visible(on) => {
                 self.screen_time();
                 self.visible = on;
+                self.idle_wish();
+                self.desk_look();
                 self.look_at_keyboard();
                 self.dirty |= topic::CLOCK;
                 if on {
@@ -1402,6 +1436,7 @@ impl App {
                     self.reserve();
                 }
                 self.after(Tick::Cover, 1500);
+                self.after(Tick::DeskOrder, 600);
             }
             Ev::Strip => {
                 for s in &mut self.screens {
@@ -1458,6 +1493,10 @@ impl App {
             if full.is_none() {
                 self.notch.raise();
             }
+            if self.desk.mist {
+                // They have to stay above the blur.
+                self.desk_order();
+            }
         }
         // Some programs count in their title, many times a second. A window that is not known yet cannot wait: it may have
         // had no title until now.
@@ -1481,12 +1520,13 @@ impl App {
     }
     /// The rings for batteries hear at once who comes and goes. What is left in them is read now and then, while they are seen.
     fn look_at_devices(&mut self) {
-        let on = self.st.cfg.status.devices && self.visible;
+        let cards = self.desk.shows(smooth_core::desk::Kind::Batteries);
+        let on = (self.st.cfg.status.devices || cards) && self.visible;
         if on != self.devices.watched {
             (self.devices.watched, self.devices.next) = (on, Instant::now());
             let _ = self.to.net.send(net::Cmd::WatchDevices(on));
         }
-        if on && self.shows(|i| i == Island::Status) && !self.game {
+        if on && (cards || self.shows(|i| i == Island::Status)) && !self.game {
             self.at(Tick::Devices, self.devices.next);
         } else {
             self.cancel(Tick::Devices);
@@ -1802,8 +1842,14 @@ impl App {
                 self.dirty |= topic::APPS;
             }
             Msg::NotSaved(p) => self.not_saved(&p),
-            Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
+            Msg::Windows(wins::Change::List) => {
+                self.after(Tick::Windows, 40);
+                self.desk_wait();
+            }
             Msg::Windows(wins::Change::Foreground) => {
+                // "Show desktop" makes the desktop the window in front.
+                self.desk_order();
+                self.desk_wait();
                 self.tray_foreground(false);
                 self.replace_start();
                 self.look_at_keyboard();
@@ -1863,6 +1909,9 @@ impl App {
                 }
             }
             Msg::Ringing(r) => self.ringing(r),
+            Msg::DeskPicture(n, file) => self.desk_picture(n, file),
+            Msg::DeskGone => self.desk_gone(),
+            Msg::Idle(on) => self.desk_idle(on),
             Msg::Downloads(r) => self.downloads(r),
             Msg::Dragged => self.drag_on(),
             Msg::Taken(yes) => self.taken(yes),
@@ -2050,6 +2099,9 @@ impl App {
                 let other = replace_pictures(&mut st.desktops, small);
                 let glass = replace_pictures(&mut self.walls, blurred);
                 let accent = accent.unwrap_or(smooth_core::color::rgb(0x7aa2f7));
+                if glass {
+                    self.desk.walls += 1;
+                }
                 if accent != st.accent || glass {
                     st.accent = accent;
                     self.look();
@@ -2169,10 +2221,15 @@ impl App {
     }
     pub fn wallpaper(&self) {
         let glass = self.wallpaper_glass();
+        let size = |m: &util::Monitor| (m.id, m.x, m.y, m.w, m.h);
+        // The cards on the desktop, and the blur around them, are also on screens without a bar.
+        let desk = &self.st.cfg.desktop;
+        if desk.on || desk.blur {
+            return jobs::wallpaper(&self.link, util::monitors().iter().map(size).collect(), true);
+        }
         // The accent colour needs the main screen only.
         let n = if glass || self.st.cfg.bar.zone(Island::Wallpaper).is_some() { self.screens.len() } else { 1 };
-        let v = self.screens.iter().take(n).map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h)).collect();
-        jobs::wallpaper(&self.link, v, glass);
+        jobs::wallpaper(&self.link, self.screens.iter().take(n).map(|s| size(&s.m)).collect(), glass);
     }
 
     /// The screens that get a bar. Notes on the way which ones there are to choose from.
@@ -2713,6 +2770,8 @@ impl App {
         }
         self.notch_look();
         self.aside();
+        self.desk_order();
+        self.desk_look();
     }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {
@@ -3779,6 +3838,9 @@ impl App {
                 os::downloads::watch(self.link.post(Msg::Downloaded));
             }
         }
+        if was.desktop != now.desktop {
+            self.desk_changed(&was.desktop);
+        }
         if was.notch != now.notch {
             self.notch_changed(&was.notch);
             self.after(Tick::Agents, 0);
@@ -3894,6 +3956,8 @@ impl App {
     }
 
     pub fn save(&mut self) {
+        // A note that is being typed belongs to it.
+        self.keep_note(false);
         let u = std::mem::take(&mut self.unsaved);
         let (st, to) = (&self.st, &self.writer);
         let mut ok = true;
@@ -3957,6 +4021,8 @@ impl App {
         smooth_platform::indicator::stop();
         self.tray_hover.end();
         self.notch_ends();
+        self.desk.clear();
+        self.mist.clear();
         self.screens.clear();
         if !self.run.trial {
             taskbar::give_back(Duration::from_secs(2));
@@ -3966,6 +4032,10 @@ impl App {
 
     // For the parts of the program that live in other files.
 
+    /// The small blurred wallpaper of a screen.
+    pub fn desk_wall(&self, monitor: isize) -> Option<Rc<Bitmap>> {
+        self.walls.get(&monitor).cloned()
+    }
     pub fn link_host(&self) -> isize {
         self.host
     }

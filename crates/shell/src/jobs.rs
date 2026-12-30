@@ -77,6 +77,12 @@ pub enum Msg {
     /// A call or a voice chat that runs, and one that comes in.
     Voice(Option<os::voice::Call>),
     Ringing(Option<os::calls::Ringing>),
+    /// A picture was chosen for that card on the desktop.
+    DeskPicture(usize, String),
+    /// The cards on the desktop have faded.
+    DeskGone,
+    /// Nobody uses the computer any more, or somebody does again.
+    Idle(bool),
     Downloads(os::loads::Report),
     /// Can Windows read words in pictures?
     Reads(bool),

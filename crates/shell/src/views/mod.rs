@@ -1,8 +1,10 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
 pub mod bar;
 pub mod clips;
+pub mod desk;
 pub mod downloads;
 pub mod home;
+mod letters;
 pub mod marks;
 pub mod menu;
 pub mod notch;
@@ -57,8 +59,6 @@ pub mod topic {
     pub const DOWNLOADS: u64 = 1 << 31;
     /// What the island at the top of the screen says.
     pub const NOTCH: u64 = 1 << 32;
-    /// The cards on the desktop.
-    pub const DESK: u64 = 1 << 33;
     pub const ALL: u64 = u64::MAX;
 }
 

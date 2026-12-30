@@ -99,6 +99,20 @@ impl App {
             self.at_desks(|| desks::go(to - now));
         }
     }
+    pub fn session(&mut self, s: Session) {
+        // As in Windows, Shift with Restart leads to the recovery options.
+        let shift = win::held(VK_SHIFT);
+        self.close(false);
+        self.save_now();
+        match s {
+            Session::Lock => util::session::lock(),
+            Session::Sleep => util::session::sleep(),
+            Session::Hibernate => util::session::hibernate(),
+            Session::SignOut => util::session::sign_out(),
+            Session::Restart => util::session::restart(shift),
+            Session::ShutDown => util::session::shut_down(),
+        }
+    }
     pub fn act(&mut self, a: Act, at: At) {
         // A menu is gone once something was chosen from it.
         let chosen = at.slot == Slot::Menu;
@@ -499,20 +513,8 @@ impl App {
                 }
             }
 
-            Act::Session(s) => {
-                // As in Windows, Shift with Restart leads to the recovery options.
-                let shift = win::held(VK_SHIFT);
-                self.close(false);
-                self.save_now();
-                match s {
-                    Session::Lock => util::session::lock(),
-                    Session::Sleep => util::session::sleep(),
-                    Session::Hibernate => util::session::hibernate(),
-                    Session::SignOut => util::session::sign_out(),
-                    Session::Restart => util::session::restart(shift),
-                    Session::ShutDown => util::session::shut_down(),
-                }
-            }
+            Act::Session(s) => self.session(s),
+            Act::Desk(d) => self.desk_do(d),
 
             Act::Wifi(on) => {
                 self.st.net.wifi = Some(on);
@@ -1050,7 +1052,7 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
-            Field::Search | Field::Filter | Field::Clips | Field::Find => {}
+            Field::Search | Field::Filter | Field::Clips | Field::Find | Field::Desk => {}
             Field::FolderName => self.set_field(None),
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
@@ -1142,6 +1144,7 @@ impl App {
                     self.arrange(|p| p.rename(id, &t));
                 }
             }
+            Field::Desk => self.keep_note(true),
             Field::Name => self.set(|c| c.general.name = t),
             Field::Words => self.set(|c| c.pill.words = t),
             Field::Engine => {

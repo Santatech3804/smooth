@@ -114,6 +114,8 @@ pub enum Menu {
     Adapter,
     /// The graphics cards.
     Card,
+    /// A card on the desktop, by its place in the settings.
+    DeskCard(usize),
     RecycleBin,
     /// The question before a page of the settings starts over, or with About all of them.
     Reset(Page),
@@ -143,6 +145,8 @@ pub enum Page {
     Home,
     /// The island at the top of the screen.
     Notch,
+    /// The cards on the desktop, and what happens while nobody is there.
+    Desk,
     Quick,
     Search,
     Alerts,
@@ -153,7 +157,7 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 15] = [
+    pub const ALL: [Page; 16] = [
         Page::General,
         Page::Look,
         Page::Bar,
@@ -161,6 +165,7 @@ impl Page {
         Page::Apps,
         Page::Home,
         Page::Notch,
+        Page::Desk,
         Page::Quick,
         Page::Search,
         Page::Alerts,
@@ -205,6 +210,8 @@ pub enum Field {
     Clips,
     /// The search in the settings.
     Find,
+    /// The note on the desktop in `DeskState::writing`.
+    Desk,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -343,6 +350,8 @@ pub enum Act {
     Sort(Sort),
     /// Draw on a picture.
     Edit(String),
+    /// Something with the cards on the desktop.
+    Desk(crate::desk::Do),
     TodoDone(usize),
     TodoDelete(usize),
     NoteOpen(u32),
@@ -795,6 +804,7 @@ pub struct State {
     pub tray: Vec<os::tray::Icon>,
     pub tray_drag: Option<TrayDrag>,
 
+    pub desk: crate::desk::DeskState,
     pub weather: Option<Weather>,
     /// The day whose hours the weather shows.
     pub forecast: usize,
@@ -1047,6 +1057,7 @@ impl State {
             towns: vec![],
             events: vec![],
             own: vec![],
+            desk: Default::default(),
             todos: vec![],
             stash: Default::default(),
             downloads: vec![],

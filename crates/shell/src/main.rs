@@ -2,7 +2,9 @@
 mod acts;
 mod app;
 mod ask;
+mod cards;
 mod clips;
+mod desk;
 mod drop;
 mod guard;
 mod icons;
@@ -10,6 +12,7 @@ mod input;
 mod install;
 mod jobs;
 mod layout;
+mod mist;
 mod notch;
 mod notch_picture;
 mod overlay;

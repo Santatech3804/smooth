@@ -105,6 +105,17 @@ pub fn run(args: &[String]) -> Result<()> {
             };
             return layers(&gfx, staged, icons, &dir, &names, scale);
         }
+        // The cards on the desktop. `arrange`: while they are being moved. `gallery`: each of them in each size.
+        if name == "desk" {
+            if has("arrange") {
+                (st.desk.arranging, st.desk.chosen) = (true, Some(1));
+            }
+            if has("gallery") {
+                st.cfg.desktop.items = gallery(&gfx, &st, (screen.0, screen.1 - 62.0));
+            }
+            let size = (screen.0 as u32, screen.1 as u32);
+            return desktop(&gfx, &mut st, val("wall"), size, scale, args.get(1).map_or("out.png", |s| s.as_str()));
+        }
         let Some(list) = pick(&mut st, name) else {
             eprintln!("unknown view: {name}");
             std::process::exit(2);
@@ -132,6 +143,81 @@ pub fn run(args: &[String]) -> Result<()> {
         }
         Ok(())
     }
+}
+
+const NOTE: &str = "Milk, bread, tea\nAsk Ola about Saturday";
+
+/// Every card in every size, side by side.
+fn gallery(gfx: &Rc<Gfx>, st: &State, (w, h): (f32, f32)) -> Vec<smooth_core::desk::Item> {
+    use smooth_core::desk::*;
+    let area = rect(0.0, 0.0, w, h);
+    let (mut x, mut y, mut row) = (GAP, GAP, 0.0f32);
+    let mut out = vec![];
+    for size in CardSize::ALL {
+        for kind in Kind::ALL {
+            let mut item = Item { kind: *kind, size: *size, style: CardStyle::Dark, seconds: *kind == Kind::Clock, ..Default::default() };
+            if *kind == Kind::Picture {
+                item.file = r"C:\Windows\Web\Screen\img104.jpg".into();
+            }
+            let (w, h) = views::desk::size(st, &gfx.shared, &views::desk::Card { item: item.clone(), n: 0, light_ink: true });
+            if x + w > area.w - GAP {
+                (x, y, row) = (GAP, y + row + GAP, 0.0);
+            }
+            put(&mut item, rect(x, y, w, h), area);
+            (x, row) = (x + w + GAP, row.max(h));
+            out.push(item);
+        }
+    }
+    out
+}
+/// All cards on a whole screen, as they lie there. Says how long the painting took.
+fn desktop(gfx: &Rc<Gfx>, st: &mut State, wall: Option<&str>, (w, h): (u32, u32), scale: f32, out: &str) -> Result<()> {
+    let picture = os::wallpaper::Picture::File(wall.unwrap_or(r"C:\Windows\Web\Wallpaper\Windows\img0.jpg").into());
+    let whole = os::wallpaper::pixels(&picture, w, h);
+    let mut blurred = os::wallpaper::pixels(&picture, w / 8, h / 8);
+    blurred.blur(9);
+    let small = Bitmap::new(blurred.w, blurred.h, blurred.bgra);
+    let ground = Bitmap::new(whole.w, whole.h, whole.bgra);
+    for i in st.cfg.desktop.items.iter_mut().filter(|i| i.kind == smooth_core::desk::Kind::Note) {
+        (i.text, i.edited) = (NOTE.into(), Date::new(2026, 5, 13).at(15 * 60 + 27));
+    }
+    let all = |st: &State| -> Result<Vec<(Rect, Rc<Bitmap>)>> {
+        let screen = rect(0.0, 0.0, w as f32, h as f32);
+        // As much as the bar takes.
+        let area = rect(0.0, 0.0, w as f32, h as f32 - 62.0 * scale);
+        let unit = crate::desk::unit_of(area, scale);
+        let mut out = vec![];
+        let mut add = |r: Rect, bgra| out.push((r, Bitmap::new(r.w as u32, r.h as u32, bgra)));
+        for (n, item) in st.cfg.desktop.items.iter().enumerate() {
+            let mut card = views::desk::Card { item: item.clone(), n, light_ink: true };
+            let (cw, ch) = views::desk::size(st, &gfx.shared, &card);
+            let r = smooth_core::desk::place(item, (cw * unit, ch * unit), area);
+            let r = rect(r.x.round(), r.y.round(), r.w.round(), r.h.round());
+            card.light_ink = views::desk::light_behind(&small, rect(r.x / screen.w, r.y / screen.h, r.w / screen.w, r.h / screen.h)) < views::desk::LIGHT;
+            let from = Instant::now();
+            let bgra = crate::desk::paint(gfx, st, &card, r, unit, Some((&small, screen)), st.desk.arranging)?.0;
+            eprintln!("{:?}: {} × {}, {:.1} ms", item.kind, r.w, r.h, from.elapsed().as_secs_f32() * 1000.0);
+            add(r, bgra);
+        }
+        if st.desk.arranging {
+            let (r, unit) = crate::desk::strip_place(area, scale);
+            add(r, crate::desk::strip(gfx, st, r, unit)?.0);
+        }
+        Ok(out)
+    };
+    // The first time finds out which pictures are needed.
+    all(st)?;
+    let wanted: Vec<String> = st.wanted.borrow_mut().drain().collect();
+    for k in wanted {
+        let i = crate::icons::load(&k, None).map(|p| Bitmap::new(p.w, p.h, p.bgra));
+        st.icons.borrow_mut().insert(k, i);
+    }
+    let cards = all(st)?;
+    let bgra = gfx.offscreen(w, h, 1.0, |p| {
+        p.image(&ground, p.area(), 0.0, 1.0);
+        cards.iter().for_each(|(r, b)| p.image(b, *r, 0.0, 1.0));
+    })?;
+    os::image::save_png(std::path::Path::new(out), &Pixels { w, h, bgra })
 }
 
 /// Words made up for the picture.

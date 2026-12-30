@@ -166,7 +166,19 @@ pub fn publish(a: &App) {
         let nodes = w.parts.iter().flat_map(|(slot, f)| nodes(a, *slot, f, w.k)).collect();
         (w.win, Rc::new(Snap { origin: w.origin, nodes, focus: w.focus.map_or(0, |(slot, p)| encode(slot, p)) }))
     });
-    let all: HashMap<_, _> = all.chain(above).collect();
+    // So have the cards on the desktop.
+    let cards = a.desk_shown().map(|(win, r, k, name, out)| {
+        let group = surface_no(Slot::Pop) << 20 | GROUP;
+        let px = |r: Rect| crate::surface::px(r, k);
+        let node = |id, parent, name, role, r, value| Node { id, parent, name, role, r, value, text: None, secret: false, hidden: false };
+        let mut nodes = vec![node(group, 0, name, None, px(smooth_core::rect(0.0, 0.0, r.w / k, r.h / k)), 0.0)];
+        nodes.extend(out.spots.iter().enumerate().map(|(n, s)| {
+            let name = if s.detail.is_empty() { s.label.clone() } else { format!("{}, {}", s.label, s.detail) };
+            node(encode(Slot::Pop, Place::Chrome(n)), group, name, Some(s.role), px(s.r), s.value)
+        }));
+        (win, Rc::new(Snap { origin: (r.x as i32, r.y as i32), nodes, focus: 0 }))
+    });
+    let all: HashMap<_, _> = all.chain(above).chain(cards).collect();
     SNAPS.set(all);
     // The keyboard stays in the field while the arrows move through a list: say what is chosen.
     let chosen = match a.panel() {

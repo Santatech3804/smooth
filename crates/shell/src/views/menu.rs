@@ -167,6 +167,24 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             }
             v
         }
+        Menu::DeskCard(n) => {
+            use crate::desk::Do;
+            use smooth_core::desk::{CardSize, CardStyle, Kind};
+            let Some(card) = st.cfg.desktop.items.get(*n) else { return vec![] };
+            let one = |on: bool, label: &str, d: Do| i(if on { g::CHECK } else { NONE }, label, Act::Desk(d));
+            let mut v = vec![i(g::EDIT, tr("Arrange the cards"), Act::Desk(Do::Arrange)), None];
+            v.extend([(CardSize::Small, tr("Small")), (CardSize::Medium, tr("Normal")), (CardSize::Large, tr("Large"))].map(|(s, name)| one(card.size == s, name, Do::Size(*n, s))));
+            v.push(None);
+            let styles = [(CardStyle::Glass, tr("Glass")), (CardStyle::Dark, tr("Dark")), (CardStyle::Light, tr("Light")), (CardStyle::Plain, tr("No background"))];
+            v.extend(styles.map(|(s, name)| one(card.style == s, name, Do::Style(*n, s))));
+            match card.kind {
+                Kind::Clock => v.extend([None, one(card.seconds, tr("Show seconds"), Do::Seconds(*n))]),
+                Kind::Picture => v.extend([None, i(g::PICTURE, tr("Choose a picture"), Act::Desk(Do::Choose(*n)))]),
+                _ => {}
+            }
+            v.extend([None, bad(g::CLOSE, tr("Remove"), Act::Desk(Do::Remove(*n)))]);
+            v
+        }
         Menu::Bar => {
             let mut v = vec![];
             if st.update.newer().is_some() {

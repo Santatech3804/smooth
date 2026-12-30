@@ -30,6 +30,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Apps => (g::APPS, tr("Apps and windows")),
         Page::Home => (g::HOME, tr("Home panel")),
         Page::Notch => ('\u{E90E}', tr("Motion island")),
+        Page::Desk => ('\u{E8A9}', tr("Desktop")),
         Page::Quick => (g::SLIDERS, tr("Quick settings")),
         Page::Search => (g::SEARCH, tr("Start and search")),
         Page::Alerts => (g::BELL, tr("Notifications")),
@@ -439,6 +440,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "switcher.by_click",
             "switcher.this_screen",
         ],
+        Page::Desk => &["desktop.on", "desktop.shown", "desktop.blur", "desktop.after"],
         Page::Notch => &["notch.on", "notch.show", "notch.screens", "notch.when", "notch.seconds", "notch.hover", "notch.bar_too", "notch.games", "notch.small", "notch.look", "notch.size"],
         Page::Home => &[
             "home.media",
@@ -522,6 +524,7 @@ fn page_rows(l: &mut List, p: Page) {
         Page::Apps => apps(l),
         Page::Home => home(l),
         Page::Notch => notch(l),
+        Page::Desk => desk(l),
         Page::Quick => quick(l),
         Page::Search => search(l),
         Page::Alerts => alerts(l),
@@ -1027,6 +1030,28 @@ fn switcher(l: &mut List) {
     l.toggle(tr("Choose only by click"), tr("Pointing at a window does not select it"), cfg.switcher.by_click, |c| c.switcher.by_click ^= true);
 }
 
+/// The cards on the desktop, and the blur while nobody is there.
+fn desk(l: &mut List) {
+    use smooth_core::desk::Shown;
+    let cfg = &l.ui.st.cfg;
+    let find = l.find.is_some();
+    l.toggle(tr("Widgets on the desktop"), tr("Cards on the wallpaper, behind all windows"), cfg.desktop.on, |c| c.desktop.on ^= true);
+    if cfg.desktop.on || find {
+        l.button(tr("Arrange the cards"), tr("Move them, change their size, add others"), tr("Open"), Act::Desk(crate::desk::Do::Arrange));
+        l.pick(
+            tr("When they are there"),
+            tr("When idle: they come by themselves and go at the first movement"),
+            picks!(cfg.desktop.shown, desktop.shown; tr("Always") => Shown::Always, tr("When idle") => Shown::Idle),
+        );
+    }
+    l.section(tr("While you are away"));
+    l.toggle(tr("Blur the rest when idle"), tr("Widgets and bar stand out. Not while a video plays"), cfg.desktop.blur, |c| c.desktop.blur ^= true);
+    if cfg.desktop.blur || cfg.desktop.on && cfg.desktop.shown == Shown::Idle || find {
+        let times = [(5u32, tr("5 s")), (10, tr("10 s")), (30, tr("30 s")), (60, tr("1 min")), (300, tr("5 min"))];
+        let times = times.map(|(n, name)| (name.to_string(), cfg.desktop.after == n, Act::Set(Rc::new(move |c: &mut Config| c.desktop.after = n))));
+        l.choose(tr("Idle after"), tr("Without a key or the mouse for so long"), &times);
+    }
+}
 /// The island at the top of the screen.
 fn notch(l: &mut List) {
     use smooth_core::notch::{Activity, Look as Kind, Notch, Screens, Small, When};
@@ -1544,6 +1569,7 @@ mod tests {
             "bar.tray_hidden",
             "pill.words",
             "pill.quiet",
+            "desktop.items",
             "search.own",
             "search.hidden",
             "alerts.muted",

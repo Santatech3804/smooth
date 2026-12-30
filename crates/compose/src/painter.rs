@@ -303,6 +303,47 @@ impl Shared {
                 .count()
         }
     }
+    /// Which character of a paragraph `w` wide is at this point.
+    pub fn char_in(&self, text: &str, size: f32, weight: u16, w: f32, x: f32, y: f32) -> usize {
+        unsafe {
+            let (mut trail, mut inside, mut m) = (BOOL(0), BOOL(0), DWRITE_HIT_TEST_METRICS::default());
+            let Ok(l) = self.layout(text, size, weight, Some(w)) else { return 0 };
+            if l.HitTestPoint(x, y, &mut trail, &mut inside, &mut m).is_err() {
+                return 0;
+            }
+            let to = m.textPosition as usize + if trail.as_bool() { m.length as usize } else { 0 };
+            let mut n = 0;
+            text.chars()
+                .take_while(|c| {
+                    n += c.len_utf16();
+                    n <= to
+                })
+                .count()
+        }
+    }
+    /// Where the caret stands before character `at` of such a paragraph, and how high it is.
+    pub fn caret_in(&self, text: &str, size: f32, weight: u16, w: f32, at: usize) -> Rect {
+        let before: usize = text.chars().take(at).map(char::len_utf16).sum();
+        unsafe {
+            let (mut x, mut y, mut m) = (0.0, 0.0, DWRITE_HIT_TEST_METRICS::default());
+            match self.layout(text, size, weight, Some(w)) {
+                Ok(l) if l.HitTestTextPosition(before as u32, false, &mut x, &mut y, &mut m).is_ok() => rect(x, y, 0.0, m.height),
+                _ => rect(0.0, 0.0, 0.0, size * 1.33),
+            }
+        }
+    }
+    /// The boxes behind the characters `from..to` of such a paragraph.
+    pub fn marked_in(&self, text: &str, size: f32, weight: u16, w: f32, from: usize, to: usize) -> Vec<Rect> {
+        let units = |n: usize| text.chars().take(n).map(char::len_utf16).sum::<usize>() as u32;
+        let (a, b) = (units(from), units(to));
+        let mut boxes = vec![DWRITE_HIT_TEST_METRICS::default(); 128];
+        let mut n = 0;
+        let read = |l: IDWriteTextLayout| unsafe { l.HitTestTextRange(a, b - a, 0.0, 0.0, Some(&mut boxes), &mut n) };
+        if b <= a || self.layout(text, size, weight, Some(w)).and_then(read).is_err() {
+            return vec![];
+        }
+        boxes.iter().take(n as usize).map(|m| rect(m.left, m.top, m.width.max(3.0), m.height)).collect()
+    }
 }
 
 /// An image in main memory; uploaded once per device.

@@ -40,6 +40,14 @@ those who use Smooth: what they will notice, in plain words.
 - Claude no longer shows 100% left when its last numbers are more than a week old.
 - The cover of a song or video in a browser shows up also when the browser hands it over late.
 
+## 0.7.1
+
+### Fixed
+
+- Notifications show in the pill at once again. In 0.7.0 they could come many seconds late, or only with the next one.
+- A click on a notification of Discord, and of many other programs made with Electron, leads to the chat it is about. Until
+  now it only brought their window to the front.
+
 ## 0.7.0
 
 Nearly all of this was proposed, sent in or reported by you: 773 pull requests and 563 issues were gone through for it. Most of what is new

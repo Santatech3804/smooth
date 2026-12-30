@@ -709,7 +709,7 @@ impl Bar {
     }
     /// The group this island is a section of.
     pub fn group_of(&self, i: Island) -> Option<usize> {
-        self.groups.iter().position(|g| self.combine && g.contains(&i))
+        self.groups.iter().position(|g| self.combine && i != Island::Pill && g.contains(&i))
     }
     /// Are they sections of the same one?
     pub fn together(&self, a: Island, b: Island) -> bool {
@@ -729,11 +729,22 @@ impl Bar {
         }
         self.gather();
     }
+    /// Like `put`, but those it is one with come along.
+    pub fn place(&mut self, i: Island, to: Option<Zone>) {
+        let with = self.group_of(i).filter(|_| to.is_some()).map(|g| self.groups[g].clone()).unwrap_or_default();
+        for k in with {
+            if k != i && self.zone(k).is_some() {
+                self.put(k, to);
+            }
+        }
+        self.put(i, to);
+        self.gather();
+    }
     /// Every island once, and those of a group side by side, where its first one is. One group is in one row.
     pub fn gather(&mut self) {
         let mut seen = std::collections::HashSet::new();
         for g in &mut self.groups {
-            g.retain(|i| seen.insert(*i));
+            g.retain(|i| *i != Island::Pill && seen.insert(*i));
         }
         self.groups.retain(|g| !g.is_empty());
         if !self.combine {
@@ -1597,6 +1608,19 @@ impl Config {
 mod tests {
     use super::*;
     #[test]
+    fn combined_islands_change_sides_together() {
+        let mut b = Bar { combine: true, order: vec![Island::Pill, Island::Cpu, Island::Github, Island::Memory], ..Default::default() };
+        b.left.clear();
+        b.right.clear();
+        b.groups = vec![vec![Island::Cpu, Island::Memory, Island::Pill]];
+        b.gather();
+        assert_eq!(b.order, [Island::Pill, Island::Cpu, Island::Memory, Island::Github], "the pill stands alone");
+        b.place(Island::Memory, Some(Zone::Right));
+        assert_eq!((b.zone(Island::Cpu), b.zone(Island::Memory)), (Some(Zone::Right), Some(Zone::Right)));
+        b.place(Island::Memory, None);
+        assert_eq!((b.zone(Island::Cpu), b.zone(Island::Memory)), (Some(Zone::Right), None), "one can go alone");
+    }
+    #[test]
     fn sections_stand_side_by_side() {
         use Island::*;
         let read = |t: &str| Config::parse(t).bar;
@@ -1615,12 +1639,14 @@ mod tests {
         let mut b = Bar { combine: true, ..Default::default() };
         b.join(Ai, Some(0));
         assert_eq!(b.order, [Disk, Memory, Cpu, Ai, Status, Pill, Apps]);
+        b.join(Pill, Some(0));
+        assert_eq!(b.groups, [vec![Disk, Memory, Cpu, Ai]], "the pill stands alone");
         b.join(Status, Some(9));
-        b.join(Pill, Some(1));
-        assert_eq!(b.groups, [vec![Disk, Memory, Cpu, Ai], vec![Status, Pill]]);
+        b.join(Apps, Some(1));
+        assert_eq!(b.groups, [vec![Disk, Memory, Cpu, Ai], vec![Status, Apps]]);
         b.join(Status, None);
-        b.join(Pill, None);
-        assert_eq!((b.groups.len(), b.group_of(Pill)), (1, None));
+        b.join(Apps, None);
+        assert_eq!((b.groups.len(), b.group_of(Apps)), (1, None));
     }
     #[test]
     fn who_is_watched_for_downloads() {

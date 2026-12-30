@@ -860,6 +860,9 @@ impl App {
             }
             Grab::Island(..) => {
                 self.shown.held = None;
+                if self.st.cfg.bar.combine {
+                    self.set(|c| c.bar.gather());
+                }
                 self.dirty |= topic::VIEW;
             }
             Grab::Window => self.drop_window(),
@@ -897,6 +900,9 @@ impl App {
             }
             Grab::Island(..) => {
                 self.shown.held = None;
+                if self.st.cfg.bar.combine {
+                    self.set(|c| c.bar.gather());
+                }
                 self.dirty |= topic::VIEW;
             }
             Grab::Window => {

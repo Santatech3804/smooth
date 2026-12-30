@@ -389,6 +389,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.drive",
             "bar.adapter",
             "bar.bits",
+            "bar.combine",
+            "bar.groups",
             "downloads.ring",
             "downloads.sources",
             "bar.gpu",
@@ -713,6 +715,33 @@ fn bar(l: &mut List) {
     l.pick(tr("Mouse wheel over the bar"), "", picks!(cfg.bar.scrolling, bar.scrolling; tr("Volume") => Scrolling::Volume, tr("Switch desktops") => Scrolling::Desktops));
 }
 
+/// Which islands share one piece of glass.
+fn combined(l: &mut List) {
+    let cfg = &l.ui.st.cfg;
+    let on: Vec<Island> = cfg.bar.islands().filter(|i| *i != Island::Pill && (*i != Island::Tray || cfg.bar.has_tray())).collect();
+    if on.len() < 2 {
+        return;
+    }
+    l.section(tr("Combined islands"));
+    l.toggle(tr("Put several islands in one"), tr("They stand together on one piece of glass"), cfg.bar.combine, |c| {
+        c.bar.combine ^= true;
+        c.bar.gather();
+    });
+    if !cfg.bar.combine {
+        return;
+    }
+    // Two groups at least can be made, and always one more than there are.
+    let groups = (cfg.bar.groups.len() + 1).clamp(2, 4);
+    for i in on {
+        let now = cfg.bar.group_of(i);
+        let places: Vec<_> = std::iter::once((tr("Alone").to_string(), None))
+            .chain((0..groups).map(|n| (((b'A' + n as u8) as char).to_string(), Some(n))))
+            .map(|(name, to)| (name, now == to, Rc::new(move |c: &mut Config| c.bar.join(i, to)) as Change))
+            .collect();
+        let places: Vec<_> = places.iter().map(|(n, on, act)| (n.as_str(), *on, act.clone())).collect();
+        l.pick(island_name(i), "", &places);
+    }
+}
 fn islands(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
@@ -754,7 +783,7 @@ fn islands(l: &mut List) {
             .map(|(name, z)| {
                 (*name, now == *z, {
                     let z = *z;
-                    Rc::new(move |c: &mut Config| c.bar.put(i, z)) as Change
+                    Rc::new(move |c: &mut Config| c.bar.place(i, z)) as Change
                 })
             })
             .collect();
@@ -824,6 +853,7 @@ fn islands(l: &mut List) {
             l.pick(tr("On the desktops island"), "", picks!(cfg.bar.desktops, bar.desktops; tr("Dots") => Desks::Dots, tr("Numbers") => Desks::Numbers));
         }
     }
+    combined(l);
     // On an upright bar there is only room for the compact form.
     if Island::ALL.iter().any(|i| i.meter() && cfg.bar.zone(*i).is_some()) && !cfg.bar.edge.upright() {
         l.pick(

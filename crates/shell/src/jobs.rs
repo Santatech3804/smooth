@@ -74,6 +74,9 @@ pub enum Msg {
     Brought(Vec<Copied>, Option<String>),
     Downloaded(os::downloads::Download),
     /// What is downloading now.
+    /// A call or a voice chat that runs, and one that comes in.
+    Voice(Option<os::voice::Call>),
+    Ringing(Option<os::calls::Ringing>),
     Downloads(os::loads::Report),
     /// Can Windows read words in pictures?
     Reads(bool),

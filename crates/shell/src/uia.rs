@@ -109,6 +109,18 @@ pub fn decode(id: usize) -> Option<(Slot, Place)> {
     Some((slot, place))
 }
 
+/// One piece of glass that has neither text fields nor a list.
+fn nodes(a: &App, slot: Slot, f: &crate::surface::Surface, k: f32) -> Vec<Node> {
+    let px = |r: Rect| crate::surface::px(r, k);
+    let group = surface_no(slot) << 20 | GROUP;
+    let mut out = vec![Node { id: group, parent: 0, name: crate::views::title(&a.st, &f.what), role: None, r: px(f.rect), value: 0.0, text: None, secret: false, hidden: false }];
+    for p in f.page.order() {
+        let (Some(spot), Some(r)) = (f.page.spot(p), f.page.place(p)) else { continue };
+        let name = if spot.detail.is_empty() { spot.label.clone() } else { format!("{}, {}", spot.label, spot.detail) };
+        out.push(Node { id: encode(slot, p), parent: group, name, role: Some(spot.role), r: px(r.offset(f.rect.x, f.rect.y)), value: spot.value, text: None, secret: false, hidden: false });
+    }
+    out
+}
 /// Copy what is shown now.
 pub fn publish(a: &App) {
     let all = a.screens.iter().map(|s| {
@@ -149,7 +161,12 @@ pub fn publish(a: &App) {
         }
         (s.input, Rc::new(out))
     });
-    let all: HashMap<_, _> = all.collect();
+    // The island at the top of the screen has windows of its own.
+    let above = a.notch.shown().map(|w| {
+        let nodes = w.parts.iter().flat_map(|(slot, f)| nodes(a, *slot, f, w.k)).collect();
+        (w.win, Rc::new(Snap { origin: w.origin, nodes, focus: w.focus.map_or(0, |(slot, p)| encode(slot, p)) }))
+    });
+    let all: HashMap<_, _> = all.chain(above).collect();
     SNAPS.set(all);
     // The keyboard stays in the field while the arrows move through a list: say what is chosen.
     let chosen = match a.panel() {
@@ -182,6 +199,15 @@ pub fn listening() -> bool {
 /// The keyboard is somewhere else now.
 pub fn focused(a: &App) {
     let Some((win, slot, p)) = a.focus else { return };
+    if listening() {
+        publish(a);
+        let it: IRawElementProviderSimple = Item { win, id: encode(slot, p) }.into();
+        unsafe {
+            let _ = UiaRaiseAutomationEvent(&it, UIA_AutomationFocusChangedEventId);
+        }
+    }
+}
+pub fn focused_in(a: &App, win: isize, slot: Slot, p: Place) {
     if listening() {
         publish(a);
         let it: IRawElementProviderSimple = Item { win, id: encode(slot, p) }.into();

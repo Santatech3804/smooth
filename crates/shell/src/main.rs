@@ -10,6 +10,8 @@ mod input;
 mod install;
 mod jobs;
 mod layout;
+mod notch;
+mod notch_picture;
 mod overlay;
 mod pick;
 mod render;
@@ -36,6 +38,8 @@ const HELP: &str = "smooth [option]
   --restore     bring the Windows taskbar back
   --install     copy to your programs, with a shortcut
   --uninstall   remove that copy
+  --notch       open or close the motion island, with the keyboard
+  --notch-test  show a sample in it: call, music, download or message
   --version";
 
 /// How long to wait for Explorer where there is nothing else to do.
@@ -75,6 +79,16 @@ fn main() {
             // Come back only when it is gone, so that whatever follows can start a new one.
             if let Some(pid) = win::call(win::Call::Quit) {
                 guard::ended(pid, Duration::from_secs(10));
+            }
+        }
+        "--notch" | "--notch-test" => {
+            let call = if first == "--notch" { Some(win::Call::Notch) } else { notch::Try::named(arg(1)).map(win::Call::Try) };
+            match call {
+                Some(c) => drop(win::call(c)),
+                None => {
+                    eprintln!("call, music, download or message?");
+                    std::process::exit(2);
+                }
             }
         }
         "--install" => end(install::install()),

@@ -975,6 +975,10 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
+            Slide::Notch => {
+                let (least, most) = smooth_core::notch::Notch::SIZE;
+                self.set(|c| c.notch.size = ((least + (most - least) * v) * 20.0).round() / 20.0)
+            }
             Slide::Growth => self.set(|c| c.bar.growth = ((Bar::GROWTH_MIN + (Bar::GROWTH_MAX - Bar::GROWTH_MIN) * v) * 20.0).round() / 20.0),
             Slide::Recent => self.set(|c| c.bar.recent = (Bar::RECENT_MAX as f32 * v).round() as u8),
             Slide::Shadows => self.set(|c| c.look.shadows = (v * 20.0).round() * 5.0),
@@ -982,7 +986,7 @@ impl App {
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }
     }
-    fn slide_end(&mut self, s: &Slide) {
+    pub fn slide_end(&mut self, s: &Slide) {
         match (s, &self.st.track) {
             // A song is moved once, when the finger lifts.
             (Slide::Seek, Some(t)) => {

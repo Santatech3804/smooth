@@ -31,6 +31,16 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
+/// Tests come and go on threads of their own. When the last of them with COM ends, Windows unloads what the compositor comes
+/// from, and the next test would call into nothing. With this COM stays until the process ends.
+#[cfg(test)]
+pub fn com_stays() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| unsafe {
+        windows::Win32::System::Com::CoIncrementMTAUsage().unwrap();
+    });
+}
+
 /// `what out.png [light] [contrast] [12h] [many] [en|pl|ru|…] [scale=1.5] [screen=1366x768] [scroll=300] [open=home] [set=status.seconds=true] [wall=picture.jpg] [accent=#rrggbb]`
 /// With an accent the picture is used as it is, so that several views can be put back into one scene. `open`: what is to
 /// be open beside the whole bar, or what its pill tells.
@@ -142,6 +152,9 @@ fn over(st: &State) -> Toast {
 fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
+    if let Some(form) = name.strip_prefix("notch-") {
+        return crate::notch_picture::scene(st, form).map(|f| vec![What::Notch(f)]);
+    }
     Some(vec![match name {
         "bar" => return Some(vec![]),
         "bar-squares" => {
@@ -1009,7 +1022,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
 }
 
 /// A made-up day, so that every view has something to show.
-fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
+pub fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let mut cfg = Config::default();
     cfg.general.name = "Ada".into();
     cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Disk];

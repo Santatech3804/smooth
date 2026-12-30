@@ -21,6 +21,7 @@ use smooth_core::edit::TextBox;
 use smooth_core::i18n::{comma, pair, tr};
 use smooth_core::jumps::{has_recent, Group};
 use smooth_core::lyrics::{self, Song};
+use smooth_core::notch::Activity;
 use smooth_core::release::{Memory, News, Version};
 use smooth_core::stash::StashKind;
 use smooth_core::store::{self, KeptTimer};
@@ -59,6 +60,8 @@ fn measure_every(on_bar: bool, opened: bool, game: bool, looks: u32) -> Option<u
 pub enum Tick {
     Minute,
     Second,
+    /// Something of the island at the top of the screen is due.
+    Notch,
     /// The next second on the clock of the bar.
     Clock,
     Stats,
@@ -248,6 +251,7 @@ pub struct Services {
     pub stats: Sender<Option<stats::Ask>>,
     pub clips: Sender<()>,
     pub downloads: Sender<os::loads::Cmd>,
+    pub voice: Sender<os::voice::Cmd>,
     pub loader: Loader,
 }
 impl Services {
@@ -283,6 +287,9 @@ pub struct App {
     pub dirty: u64,
     /// How many times something of the network was switched on or off.
     pub switched: u32,
+    pub notch: crate::notch::Notch,
+    /// What the thread for calls was told last: who uses a microphone, and whether anybody looks.
+    voice_told: (Vec<String>, (bool, bool)),
     /// Whether the audio thread keeps an eye on the microphones.
     microphones: bool,
     /// Whether anybody looks at downloads, and at whose.
@@ -295,7 +302,7 @@ pub struct App {
     pub unsaved: Unsaved,
     writer: store::Writer,
     lister: wins::Lister,
-    walls: HashMap<isize, Rc<Bitmap>>,
+    pub walls: HashMap<isize, Rc<Bitmap>>,
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
     /// The files with limits of one's own.
@@ -486,6 +493,7 @@ impl App {
             stats: jobs::stats(&link),
             clips: jobs::clips(&link),
             downloads: os::loads::start(link.post(Msg::Downloads)),
+            voice: os::voice::start(link.post(Msg::Voice)),
             loader: Loader::new(&link),
         };
         let writer = {
@@ -505,6 +513,8 @@ impl App {
             shown: Shown::default(),
             dirty: topic::ALL,
             switched: 0,
+            notch: Default::default(),
+            voice_told: Default::default(),
             microphones: false,
             watched: Default::default(),
             timers: vec![],
@@ -628,6 +638,7 @@ impl App {
         for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
+        a.notch_calls();
         a.look_at_keyboard();
         a.look_for_drives();
         a.arrived();
@@ -730,7 +741,8 @@ impl App {
         }
         // Scrolling paints on its own, without a refresh.
         self.fetch();
-        self.timers.iter().map(|t| t.1).chain(next).min()
+        let notch = self.notch.tick(now);
+        self.timers.iter().map(|t| t.1).chain(next).chain(notch).min()
     }
 
     /// The pill of an upright bar says in full what has just begun, before it goes on in short.
@@ -769,6 +781,7 @@ impl App {
             self.after(Tick::Restyle, 250 << self.unpainted);
             self.unpainted += 1;
         }
+        self.notch_refresh();
         self.take_off();
         if std::mem::take(&mut self.reveal) {
             if let Some((n, slot)) = self.front() {
@@ -812,6 +825,24 @@ impl App {
     fn shows(&self, which: impl Fn(Island) -> bool) -> bool {
         self.visible && self.screens.iter().any(|s| s.side == Side::Here && s.bar.iter().any(|b| which(b.0)))
     }
+    /// Is there anybody to see anything?
+    pub fn awake(&self) -> bool {
+        self.visible
+    }
+    /// Who uses a microphone may be in a call. Asked only while the island at the top shows that.
+    fn demand_voice(&mut self) {
+        let (seen, open) = self.notch_listens();
+        let wanted = self.st.cfg.notch.shows(Activity::Voice);
+        let mics = if wanted { self.st.in_use.microphone.clone() } else { vec![] };
+        // Only on a change: every word to it makes it read at once.
+        if mics != self.voice_told.0 {
+            let _ = self.to.voice.send(os::voice::Cmd::Mics(mics.clone()));
+        }
+        if (seen, open) != self.voice_told.1 {
+            let _ = self.to.voice.send(os::voice::Cmd::Look { seen, panel: open });
+        }
+        self.voice_told = (mics, (seen, open));
+    }
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
         self.media_keys();
@@ -836,13 +867,14 @@ impl App {
         }
         self.look_at_devices();
         self.look_at_downloads(widget);
+        self.demand_voice();
         let mixing = match self.panel() {
             Some(What::Quick(Quick::Sound)) => true,
             Some(What::Quick(Quick::Main)) => self.st.mixer,
             Some(What::Home) => self.st.cfg.home.media && self.st.track.is_some(),
             Some(What::Player) => true,
             _ => false,
-        };
+        } || self.notch_plays();
         if mixing != std::mem::replace(&mut self.mixing, mixing) {
             let _ = self.to.audio.send(audio::Cmd::Watch(mixing));
         }
@@ -877,7 +909,7 @@ impl App {
                     ms + 2
                 },
             );
-        } else if (card || self.progress()) && playing {
+        } else if (card || self.progress()) && playing || self.notch_counts() {
             self.after(Tick::Second, 1000);
         }
         let light = self.tells_brightness();
@@ -986,6 +1018,7 @@ impl App {
                 };
                 let _ = self.to.stats.send(Some(ask));
             }
+            Tick::Notch => self.notch_tick(),
             Tick::Song => {
                 let t = self.next_track.take();
                 self.track(t);
@@ -1171,7 +1204,7 @@ impl App {
             }
             Tick::Agents => {
                 Maker::ALL.into_iter().for_each(|by| self.look_at_agents(by));
-                if self.st.cfg.alerts.any_agents() {
+                if self.any_agents() {
                     self.after(Tick::Agents, self.pause());
                 }
             }
@@ -1237,6 +1270,9 @@ impl App {
     // What the system says.
 
     fn event(&mut self, e: Ev) {
+        if self.notch_event(&e) {
+            return;
+        }
         match e {
             Ev::Active(h, on) => {
                 if !self.screens.iter().any(|s| s.input == h) {
@@ -1317,7 +1353,7 @@ impl App {
                 if on {
                     self.after(Tick::Display, 1500);
                     self.after(Tick::Look, 0);
-                    if self.st.cfg.alerts.any_agents() {
+                    if self.any_agents() {
                         self.after(Tick::Agents, 0);
                     }
                 }
@@ -1377,6 +1413,8 @@ impl App {
                 self.save_now();
             }
             Ev::Call(Call::Quit) => self.quit(),
+            Ev::Call(Call::Notch) => self.notch_toggle(),
+            Ev::Call(Call::Try(what)) => self.notch_try(what),
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
             Ev::Drop(h, load, at, files, pictures, text) => self.dropped(h, load, at, files, pictures, text),
             Ev::Drag(h, load, at) => self.dragged(h, load, at),
@@ -1416,6 +1454,9 @@ impl App {
                 if !self.tray_menu.as_ref().is_some_and(|menu| menu.input == s.input) {
                     s.raise();
                 }
+            }
+            if full.is_none() {
+                self.notch.raise();
             }
         }
         // Some programs count in their title, many times a second. A window that is not known yet cannot wait: it may have
@@ -1573,13 +1614,14 @@ impl App {
     fn activated(&mut self) {
         let front = wins::foreground();
         let h = wins::root_owner(front);
-        if self.screens.iter().any(|s| s.input == h) || h == 0 {
+        if self.screens.iter().any(|s| s.input == h) || h == 0 || self.notch.owns(h) {
             return;
         }
         // A window can belong to another one and still have a place of its own in the list.
         let own = self.st.wins.iter().any(|w| w.hwnd == front);
         smooth_core::tasks::used(&mut self.recent, if own { front } else { h });
         if self.st.active != h {
+            self.notch.other_window();
             self.screen_time();
             self.st.active = h;
             self.st.attention.remove(&h);
@@ -1624,6 +1666,7 @@ impl App {
     }
 
     pub fn message(&mut self, m: Msg) {
+        let held = self.notch_slides();
         let st = &mut self.st;
         match m {
             Msg::Key(k) => self.key(k),
@@ -1675,7 +1718,7 @@ impl App {
             Msg::Sound(mut s) => {
                 let louder = s.stepped.take().and_then(|(exe, v)| Some((st.owner.get(&st.wins.iter().find(|w| w.exe == exe)?.hwnd)?.clone(), v)));
                 // While a slider is being dragged it knows better.
-                let mine = matches!(&self.grab, crate::input::Grab::Slide(Slide::Volume | Slide::Also | Slide::App(_), ..));
+                let mine = matches!(&self.grab, crate::input::Grab::Slide(Slide::Volume | Slide::Also | Slide::App(_), ..)) || held;
                 if !mine && st.sound != s {
                     let turned = st.sound.device == s.device && (st.sound.volume, st.sound.muted) != (s.volume, s.muted);
                     let new = std::mem::replace(&mut self.heard, true) && st.cfg.alerts.outputs && arrival(st, &s);
@@ -1813,6 +1856,13 @@ impl App {
             Msg::Copied(c) => self.copied(c),
             Msg::Brought(all, text) => self.brought(all, text),
             Msg::Downloaded(d) => self.downloaded(d),
+            Msg::Voice(v) => {
+                if st.voice != v {
+                    st.voice = v;
+                    self.dirty |= topic::NOTCH;
+                }
+            }
+            Msg::Ringing(r) => self.ringing(r),
             Msg::Downloads(r) => self.downloads(r),
             Msg::Dragged => self.drag_on(),
             Msg::Taken(yes) => self.taken(yes),
@@ -1991,7 +2041,7 @@ impl App {
                 self.dirty |= topic::UPDATE;
             }
             Msg::Agents(by, now, files) => {
-                if st.cfg.alerts.of(by) != Agents::Off {
+                if st.follows(by) != Agents::Off {
                     self.agents[by as usize].files = files;
                     self.agents(by, now);
                 }
@@ -2101,10 +2151,10 @@ impl App {
         self.tray_pictures();
     }
     /// Without transparency in Windows there is nothing to blur, and a contrast theme wants a plain background.
-    fn solid(&self) -> bool {
+    pub fn solid(&self) -> bool {
         !self.st.look.transparency || self.st.contrast.is_some() || self.st.cfg.look.glass == Glass::Solid
     }
-    fn wallpaper_glass(&self) -> bool {
+    pub fn wallpaper_glass(&self) -> bool {
         self.st.cfg.look.glass == Glass::Wallpaper || (self.st.cfg.look.glass == Glass::Live && (!util::live_glass() || self.st.saving()))
     }
     pub fn restyle(&mut self) {
@@ -2114,6 +2164,7 @@ impl App {
             let wall = self.walls.get(&s.m.id).filter(|_| use_wall);
             let _ = s.restyle(&self.st, self.motion, solid, wall);
         }
+        self.notch_restyle();
         self.dirty = topic::ALL;
     }
     pub fn wallpaper(&self) {
@@ -2168,6 +2219,7 @@ impl App {
     }
     /// Screens came, went or changed size.
     fn rebuild(&mut self) {
+        self.notch_moved_screens();
         let same = {
             let now = self.monitors();
             now.len() == self.screens.len() && now.iter().zip(&self.screens).all(|(a, b)| *a == b.m)
@@ -2659,6 +2711,7 @@ impl App {
         if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Settings(_)) && self.covered.contains(&p.monitor) && wins::fullscreen(front) == Some(p.monitor)) {
             self.close(false);
         }
+        self.notch_look();
         self.aside();
     }
     /// Show as much of the bar on each screen as is wanted there.
@@ -2709,12 +2762,13 @@ impl App {
         let (st, now) = (&self.st, Instant::now());
         let secs = Duration::from_secs(st.cfg.alerts.seconds as u64);
         // A code is offered for longer than anyone wants the pill in the way.
-        let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
+        let code = !st.left(Activity::Messages) && st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now) || st.hint.as_ref().is_some_and(|h| h.until > now) || st.handoff.as_ref().and_then(|h| h.until).is_some_and(|t| t > now);
-        let song = st.music().is_some() && st.song_until.is_some_and(|t| t > now);
+        let song = st.music().is_some() && !st.left(Activity::Music) && st.song_until.is_some_and(|t| t > now);
         let typing = st.keyboard_until.is_some_and(|t| t > now);
-        let level = [st.volume_until, st.light.map(|l| l.1)].into_iter().flatten().any(|t| t > now);
-        let toast = st.cfg.alerts.card == Corner::Off && st.toast.as_ref().is_some_and(|t| t.until > now);
+        let volume = st.volume_until.filter(|_| !st.left(Activity::Volume));
+        let level = [volume, st.light.map(|l| l.1)].into_iter().flatten().any(|t| t > now);
+        let toast = st.cfg.alerts.card == Corner::Off && !st.notch_says() && st.toast.as_ref().is_some_and(|t| t.until > now);
         let told = st.tells(monitor) && (code || toast);
         level || (!full || st.cfg.alerts.over_full) && told || !full && (shot || song || typing)
     }
@@ -3113,7 +3167,11 @@ impl App {
             notify::Event::Denied => self.st.notes_denied = true,
             notify::Event::All(v, new) => {
                 self.st.notes_denied = false;
+                let gone: Vec<u32> = self.st.notes.iter().map(|n| n.id).filter(|id| !v.iter().any(|n| n.id == *id)).collect();
                 self.st.notes = v;
+                // One of them may be a call. That one also counts from a program that is muted.
+                let arrived: Vec<_> = self.st.notes.iter().filter(|n| new.contains(&n.id)).cloned().collect();
+                self.notch_notes(&arrived, &gone);
                 if !new.is_empty() {
                     self.banner.told(Instant::now());
                 }
@@ -3150,7 +3208,8 @@ impl App {
     /// Who has to say what is downloading, if anybody wants to know.
     fn look_at_downloads(&mut self, widget: Option<Island>) {
         use smooth_core::config::DownloadSource::Browsers;
-        let all = widget == Some(Island::Downloads) || self.shows(|i| i == Island::Downloads);
+        let zone = self.st.cfg.bar.zone(Island::Downloads).is_some();
+        let all = widget == Some(Island::Downloads) || self.visible && !self.game && zone || self.notch_needs(Activity::Downloads);
         // For the ring around a browser only those are looked at.
         let ring = self.st.cfg.downloads.ring && self.shows(|i| i == Island::Apps);
         let mut sources = if all { self.st.cfg.downloads.sources.clone() } else { vec![] };
@@ -3208,10 +3267,10 @@ impl App {
             return;
         }
         // Agents are told about by `agents`, which knows the thread. OpenCode has more to say than it writes down.
-        if [Maker::T3, Maker::Copilot].iter().any(|m| self.st.cfg.alerts.of(*m) != Agents::Off && self.st.app_by(*m).is_some_and(|a| a.id == self.st.sender(&n))) {
+        if [Maker::T3, Maker::Copilot].iter().any(|m| self.st.follows(*m) != Agents::Off && self.st.app_by(*m).is_some_and(|a| a.id == self.st.sender(&n))) {
             return;
         }
-        let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
+        let secs = self.said_for();
         if self.st.cfg.alerts.codes {
             if let Some(d) = smooth_core::codes::find(&format!("{}\n{}", n.title, n.body)) {
                 let from = if n.title.is_empty() { n.app.clone() } else { n.title.clone() };
@@ -3225,7 +3284,8 @@ impl App {
                 return;
             }
         }
-        if self.st.cfg.alerts.in_pill && !self.quiet() {
+        if (self.st.cfg.alerts.in_pill || self.st.cfg.notch.shows(Activity::Messages)) && !self.quiet() {
+            self.notch_message(&n);
             self.st.toast = Some(Toast { note: n, until: Instant::now() + secs, to: To::Sender });
             self.st.told_on = self.teller();
             self.dirty |= topic::NOTES;
@@ -3286,6 +3346,11 @@ impl App {
         };
         self.screens.iter().any(|s| s.m.id == on).then_some(on)
     }
+    /// How long a message stays. The island at the top has a time of its own.
+    fn said_for(&self) -> Duration {
+        let c = &self.st.cfg;
+        Duration::from_secs(if c.notch.shows(Activity::Messages) { c.notch.seconds } else { c.alerts.seconds } as u64)
+    }
     /// A message of our own.
     pub fn say(&mut self, title: &str, body: &str) {
         let n = notify::Note {
@@ -3301,7 +3366,7 @@ impl App {
             tray: None,
             asks: false,
         };
-        self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender });
+        self.st.toast = Some(Toast { note: n, until: Instant::now() + self.said_for(), to: To::Sender });
         self.st.told_on = self.teller();
         crate::uia::announce(self, &format!("{title} {body}"));
         self.dirty |= topic::NOTES;
@@ -3453,12 +3518,15 @@ impl App {
             }
         }
     }
+    fn any_agents(&self) -> bool {
+        Maker::ALL.iter().any(|m| self.st.follows(*m) != Agents::Off)
+    }
     /// Asks for the agents of a program when it has written something, or forgets them when nobody wants to know.
     fn look_at_agents(&mut self, by: Maker) {
         /// How often to look without a sign. A session of GitHub Copilot may be new, and one of any program may have died without a word.
         const AGAIN: Duration = Duration::from_secs(15);
         let of = &mut self.agents[by as usize];
-        if self.st.cfg.alerts.of(by) == Agents::Off {
+        if self.st.follows(by) == Agents::Off {
             if of.looked.is_some() {
                 *of = Default::default();
                 self.agents(by, None);
@@ -3711,6 +3779,10 @@ impl App {
                 os::downloads::watch(self.link.post(Msg::Downloaded));
             }
         }
+        if was.notch != now.notch {
+            self.notch_changed(&was.notch);
+            self.after(Tick::Agents, 0);
+        }
         if was.pill != now.pill {
             self.lyrics();
         }
@@ -3884,6 +3956,7 @@ impl App {
         tray::stop();
         smooth_platform::indicator::stop();
         self.tray_hover.end();
+        self.notch_ends();
         self.screens.clear();
         if !self.run.trial {
             taskbar::give_back(Duration::from_secs(2));

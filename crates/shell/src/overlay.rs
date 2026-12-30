@@ -386,7 +386,7 @@ impl Overlay {
         pixels(r, self.scale, (self.m.x, self.m.y))
     }
     /// How strong the shadows are, and how round.
-    fn shadow(st: &State) -> (f32, f32) {
+    pub fn shadow(st: &State) -> (f32, f32) {
         (if st.pal.edge.is_some() { 0.0 } else { st.cfg.look.shadows / 100.0 } * if st.pal.dark { 1.0 } else { 0.55 }, st.cfg.look.corners / 100.0)
     }
     fn glow(st: &State) -> Color {

@@ -13,6 +13,7 @@ use smooth_core::i18n::{self, tr};
 use smooth_core::ics::Event;
 use smooth_core::jumps::Group;
 use smooth_core::lyrics::{self, Line};
+use smooth_core::notch::Activity;
 use smooth_core::release::{Release, Version};
 use smooth_core::start::{Folder, StartPins, Tile};
 use smooth_core::stash::{Sort, Stash};
@@ -57,6 +58,8 @@ pub enum What {
     Tip(String),
     /// A notification on a card in a corner of the screen.
     Note,
+    /// The island at the top of the screen, in one of its forms.
+    Notch(crate::notch::Face),
     Settings(Page),
     Welcome(u8),
 }
@@ -138,6 +141,8 @@ pub enum Page {
     /// Their icons on the bar, their windows and the switching between them.
     Apps,
     Home,
+    /// The island at the top of the screen.
+    Notch,
     Quick,
     Search,
     Alerts,
@@ -148,8 +153,23 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 14] =
-        [Page::General, Page::Look, Page::Bar, Page::Islands, Page::Apps, Page::Home, Page::Quick, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 15] = [
+        Page::General,
+        Page::Look,
+        Page::Bar,
+        Page::Islands,
+        Page::Apps,
+        Page::Home,
+        Page::Notch,
+        Page::Quick,
+        Page::Search,
+        Page::Alerts,
+        Page::Keys,
+        Page::Ai,
+        Page::Feeds,
+        Page::Privacy,
+        Page::About,
+    ];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -201,6 +221,8 @@ pub enum Slide {
     Corners,
     IconSize,
     Growth,
+    /// How large the island at the top is.
+    Notch,
     Recent,
     Distance,
     Size,
@@ -388,6 +410,11 @@ pub enum Act {
     /// The details of one download, or all of them again; and pause or go on with one.
     DownloadShow(Option<String>),
     DownloadPause(String, bool),
+    /// Something with the island at the top of the screen.
+    Notch(crate::notch::Do),
+    /// Mute or unmute the microphone of the call that runs, and go to its program.
+    VoiceMute(bool),
+    VoiceOpen,
     /// Take a file off the list of those opened last. The file itself stays.
     Unlist(String),
     Copy(String),
@@ -471,6 +498,20 @@ impl Timer {
         if let Some(t) = self.paused.take() {
             self.ends = if self.counts_up() { Timer::up(t).ends } else { Instant::now() + t };
         }
+    }
+}
+
+/// The microphone of a call: silent, or somebody speaks into it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mic {
+    Muted,
+    Open,
+    Talking,
+}
+impl Mic {
+    /// What to say of it when nobody can speak.
+    pub fn off(self) -> Option<&'static str> {
+        (self == Mic::Muted).then(|| tr("Microphone muted"))
     }
 }
 
@@ -736,6 +777,9 @@ pub struct State {
     pub louder: Option<(String, f32)>,
     /// A new song, or one that was stopped or went on, is shown until then.
     pub song_until: Option<Instant>,
+    /// The call or voice chat that runs, if anybody wants to know.
+    pub voice: Option<os::voice::Call>,
+    pub notch: crate::notch::NotchState,
     /// Until then the pill of an upright bar lies down for what has begun, see `pill_news`.
     pub told_until: Option<Instant>,
     /// The screen where a panel is open in the place an upright pill would lie down in.
@@ -987,6 +1031,8 @@ impl State {
             handoff: None,
             louder: None,
             song_until: None,
+            voice: None,
+            notch: Default::default(),
             told_until: None,
             no_place: Cell::new(None),
             lyrics: None,
@@ -1395,13 +1441,29 @@ impl State {
     }
     /// The corner of that screen that has a card for the newest notification now.
     pub fn card(&self, monitor: isize) -> Option<Corner> {
-        let there = self.tells(monitor) && self.toast.as_ref().is_some_and(|t| t.until > Instant::now());
+        let there = self.tells(monitor) && !self.notch_says() && self.toast.as_ref().is_some_and(|t| t.until > Instant::now());
         Some(self.cfg.alerts.card).filter(|c| there && *c != Corner::Off)
+    }
+    /// Has this left the bar for the island at the top of the screen?
+    pub fn left(&self, a: Activity) -> bool {
+        self.cfg.notch.takes(a)
+    }
+    /// Has what is said now?
+    pub fn notch_says(&self) -> bool {
+        self.toast.as_ref().is_some_and(|t| self.left(crate::views::notch::kind_of(t)))
+    }
+    /// What the microphone of the call does.
+    pub fn voice_state(&self) -> Mic {
+        match &self.voice {
+            Some(c) if c.muted => Mic::Muted,
+            Some(c) if c.talking => Mic::Talking,
+            _ => Mic::Open,
+        }
     }
     /// What the pill of that screen shows.
     pub fn pill(&self, monitor: isize) -> Pill {
         let now = Instant::now();
-        if self.volume_until.is_some_and(|t| t > now) {
+        if self.volume_until.is_some_and(|t| t > now) && !self.left(Activity::Volume) {
             Pill::Volume
         } else if self.light.is_some_and(|l| l.1 > now) {
             Pill::Light
@@ -1416,7 +1478,7 @@ impl State {
     /// What it shows when that moment is over.
     pub fn pill_below(&self, monitor: isize) -> Pill {
         let now = Instant::now();
-        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now && self.tells(monitor) && self.cfg.alerts.card == Corner::Off);
+        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now && self.tells(monitor) && !self.notch_says() && self.cfg.alerts.card == Corner::Off);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if shot.is_some() && shot > toast {
             // Of these two whichever came last.
@@ -1425,9 +1487,9 @@ impl State {
             Pill::Toast
         } else if self.handoff.as_ref().and_then(|h| h.until).is_some_and(|t| t > now) {
             Pill::Handoff
-        } else if self.tells(monitor) && self.code.as_ref().is_some_and(|c| c.until > now) {
+        } else if self.tells(monitor) && !self.left(Activity::Messages) && self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
-        } else if self.music().is_some() && self.song_until.is_some_and(|t| t > now) {
+        } else if self.music().is_some() && !self.left(Activity::Music) && self.song_until.is_some_and(|t| t > now) {
             Pill::Media
         } else {
             self.pill_rest()
@@ -1435,15 +1497,16 @@ impl State {
     }
     /// What it shows when nothing has just happened. That can last for hours.
     pub fn pill_rest(&self) -> Pill {
-        if self.timer.is_some() {
+        let music = self.music().filter(|_| !self.left(Activity::Music));
+        if self.timer.is_some() && !self.left(Activity::Timer) {
             Pill::Timer
-        } else if self.music().is_some_and(|t| t.playing || self.keys.is_some_and(|k| k.hold)) {
+        } else if music.is_some_and(|t| t.playing || self.keys.is_some_and(|k| k.hold)) {
             Pill::Media
-        } else if let Some((start, title)) = self.next_event() {
+        } else if let Some((start, title)) = self.next_event().filter(|_| !self.left(Activity::Events)) {
             Pill::Next(start, title.into())
-        } else if !self.busy_agents().is_empty() {
+        } else if !self.busy_agents().is_empty() && !self.left(Activity::Agents) {
             Pill::Agents
-        } else if self.music().is_some() && self.gives_way().is_none_or(|t| t > Instant::now()) {
+        } else if music.is_some() && self.gives_way().is_none_or(|t| t > Instant::now()) {
             Pill::Media
         } else {
             Pill::Idle
@@ -1506,6 +1569,13 @@ impl State {
     /// The app that stands for an agent.
     pub fn program(&self, a: &Agent) -> Option<&os::apps::App> {
         self.app_by(a.by).or_else(|| self.app(self.owner.get(&self.window(a)?.hwnd)?))
+    }
+    /// Which news of these agents are of interest. The island at the top shows those that wait, whatever the pill tells.
+    pub fn follows(&self, by: Maker) -> Agents {
+        match self.cfg.alerts.of(by) {
+            Agents::Off if self.cfg.notch.shows(Activity::Agents) => Agents::Needed,
+            a => a,
+        }
     }
     /// The agents that wait for the user, or else those at work, if that is of interest.
     pub fn busy_agents(&self) -> Vec<&Agent> {
@@ -1750,6 +1820,49 @@ pub mod tests {
         // The volume belongs to whoever turns it, wherever they look.
         st.volume_until = Some(until);
         assert_eq!([st.pill(1), st.pill(2)], [Pill::Volume, Pill::Volume]);
+    }
+    #[test]
+    fn what_the_top_shows_leaves_the_pill_and_comes_back() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let soon = Instant::now() + Duration::from_secs(60);
+        let note =
+            os::notify::Note { id: 1, app: "Mail".into(), aumid: "mail".into(), title: "Hello".into(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false };
+        let track = os::media::Track {
+            app: String::new(),
+            title: "Song".into(),
+            artist: String::new(),
+            cover: None,
+            playing: true,
+            position: 0.0,
+            duration: 9.0,
+            at: Instant::now(),
+            can_next: false,
+            can_prev: false,
+            can_seek: false,
+            rate: 1.0,
+            page: None,
+            icon: None,
+        };
+        (st.volume_until, st.timer, st.track) = (Some(soon), Some(Timer { total: 60, ends: soon, paused: None, focus: false }), Some(track));
+        st.toast = Some(Toast { note, until: soon, to: To::Sender });
+        // One after the other, as if what is in front were over.
+        let all = |st: &mut State| {
+            let mut v = vec![st.pill(1)];
+            let (volume, toast, timer) = (st.volume_until.take(), st.toast.take(), st.timer.take());
+            v.push(st.pill(1));
+            (st.volume_until, st.toast, st.timer) = (volume, toast, timer);
+            v
+        };
+        assert_eq!(all(&mut st), [Pill::Volume, Pill::Media]);
+        st.cfg.notch.on = true;
+        assert_eq!(all(&mut st), [Pill::Idle, Pill::Idle], "all of it is at the top");
+        st.cfg.notch.toggle(Activity::Messages);
+        st.cfg.notch.toggle(Activity::Music);
+        assert_eq!(all(&mut st), [Pill::Toast, Pill::Media], "what is switched off there stays here");
+        st.cfg.notch = smooth_core::notch::Notch { on: true, bar_too: true, ..Default::default() };
+        assert_eq!(all(&mut st), [Pill::Volume, Pill::Media], "on both");
+        st.cfg.notch = Default::default();
+        assert_eq!(all(&mut st), [Pill::Volume, Pill::Media], "and back");
     }
     #[test]
     fn a_stopwatch_counts_up_and_never_ends() {

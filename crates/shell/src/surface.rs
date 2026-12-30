@@ -663,6 +663,9 @@ impl Page {
                             self.part_out(cx, w.2.visual.cast()?, soft)?;
                         }
                         let w = Wave::new(cx.gfx, r, c)?;
+                        if self.out.dance {
+                            w.dance()?;
+                        }
                         if soft {
                             fade(&w.visual, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
                         }

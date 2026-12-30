@@ -94,14 +94,32 @@ pub enum Ev {
     Drag(isize, crate::drop::Load, Option<(i32, i32)>),
     /// Let go there: files, or else pictures that are none yet, or else text.
     Drop(isize, crate::drop::Load, (i32, i32), Vec<String>, Vec<Vec<u8>>, Option<String>),
+    /// Escape was pressed while this window asked for it, whoever has the keyboard.
+    Escape(isize),
     /// A screen reader or another tool wants something from the place with this number.
     Ask(isize, usize, crate::uia::Ask),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Call {
-    Show = 1,
-    Quit = 2,
+    Show,
+    Quit,
+    /// Open or close the island at the top of the screen, and show a sample in it.
+    Notch,
+    Try(crate::notch::Try),
+}
+impl Call {
+    const ALL: [Call; 7] = {
+        use crate::notch::Try;
+        [Call::Show, Call::Quit, Call::Notch, Call::Try(Try::Call), Call::Try(Try::Music), Call::Try(Try::Download), Call::Try(Try::Message)]
+    };
+    /// Another version may be running: the numbers never change.
+    fn number(self) -> usize {
+        Call::ALL.iter().position(|c| *c == self).unwrap_or(0) + 1
+    }
+    fn of(n: usize) -> Call {
+        n.checked_sub(1).and_then(|n| Call::ALL.get(n)).copied().unwrap_or(Call::Show)
+    }
 }
 
 /// A turn of the wheel, or two fingers on a touchpad.
@@ -369,6 +387,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 WTS_SESSION_UNLOCK => push(Ev::Visible(true)),
                 _ => {}
             },
+            WM_HOTKEY => push(Ev::Escape(me)),
             WM_QUERYENDSESSION => {
                 push(Ev::Ending);
                 return LRESULT(1);
@@ -386,7 +405,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             STRIP => push(Ev::Shell(4, 0)),
             _ if m == shell && shell != 0 => push(Ev::Shell(w.0 as u32, l.0)),
             _ if m == explorer && explorer != 0 => push(Ev::Explorer),
-            _ if m == call && call != 0 => push(Ev::Call(if w.0 == Call::Quit as usize { Call::Quit } else { Call::Show })),
+            _ if m == call && call != 0 => push(Ev::Call(Call::of(w.0))),
             _ => return DefWindowProcW(h, m, w, l),
         }
         LRESULT(0)
@@ -600,6 +619,12 @@ pub fn nudge(h: isize) {
         let _ = PostMessageW(Some(hwnd(h)), WM_NULL, WPARAM(0), LPARAM(0));
     }
 }
+/// Hear of Escape in this window although another one has the keyboard. That one does not get it then.
+pub fn escape(h: isize, on: bool) {
+    unsafe {
+        let _ = if on { RegisterHotKey(Some(hwnd(h)), 1, MOD_NOREPEAT, VK_ESCAPE.0 as u32) } else { UnregisterHotKey(Some(hwnd(h)), 1) };
+    }
+}
 /// Does one of our windows hold the mouse?
 pub fn captured() -> bool {
     unsafe { !GetCapture().is_invalid() }
@@ -745,7 +770,7 @@ pub fn call(c: Call) -> Option<u32> {
         let mut pid = 0;
         GetWindowThreadProcessId(h, Some(&mut pid));
         let _ = AllowSetForegroundWindow(pid);
-        PostMessageW(Some(h), call_message(), WPARAM(c as usize), LPARAM(0)).ok().map(|_| pid)
+        PostMessageW(Some(h), call_message(), WPARAM(c.number()), LPARAM(0)).ok().map(|_| pid)
     }
 }
 

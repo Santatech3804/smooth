@@ -29,8 +29,6 @@ pub enum Activity {
     Events,
     /// Notifications, and the login codes in them.
     Messages,
-    /// The batteries of wireless devices.
-    Devices,
     /// The battery of this computer.
     Charging,
     Volume,
@@ -46,7 +44,6 @@ impl Activity {
         Activity::Music,
         Activity::Events,
         Activity::Messages,
-        Activity::Devices,
         Activity::Charging,
         Activity::Volume,
     ];
@@ -349,7 +346,7 @@ pub fn told_for(seconds: u32, new: &[Activity]) -> u64 {
 pub fn stays_for(a: Activity) -> u64 {
     match a {
         Activity::Music => 30,
-        Activity::Devices | Activity::Charging => 600,
+        Activity::Charging => 600,
         _ => 0,
     }
 }
@@ -360,61 +357,6 @@ pub const LOW: u8 = 15;
 /// complain about every mouse.
 pub fn turned_low(was: Option<u8>, is: Option<u8>, charging: bool) -> bool {
     !charging && matches!((was, is), (Some(w), Some(i)) if w > LOW && i <= LOW)
-}
-
-/// Something about a wireless device that is worth a word.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum News {
-    /// It has come.
-    Here,
-    /// It needs a charger soon.
-    Low,
-}
-/// One device as it is now.
-#[derive(Clone, Copy, Debug)]
-pub struct Heard {
-    pub percent: Option<u8>,
-    pub charging: bool,
-    /// It has answered. One that sleeps does not.
-    pub there: bool,
-    /// A mouse or a keyboard: they fall asleep as soon as nobody touches them, and wake up a hundred times a day.
-    pub sleeps: bool,
-}
-/// What is known of the devices from before, so that nothing is said twice.
-#[derive(Default)]
-pub struct Known(std::collections::HashMap<String, Was>);
-struct Was {
-    /// When it was there last, in seconds.
-    at: u64,
-    percent: Option<u8>,
-    low: bool,
-}
-impl Known {
-    /// For so long a headset has to be gone before its return is news. One look that found nobody is not enough: an answer
-    /// can come late, and there is a look every minute and a half.
-    const GONE: u64 = 300;
-    /// It counts as charged again when it is so much above the mark. Around the mark the numbers go up and down.
-    const CHARGED: u8 = 10;
-
-    /// `first`: nobody has looked for a while, so what has changed is no news. `now`: in seconds.
-    pub fn hear(&mut self, key: &str, h: Heard, first: bool, now: u64) -> Option<News> {
-        let Some(was) = self.0.get_mut(key) else {
-            // One that sleeps when it is seen for the first time is known, too. It only wakes up later.
-            self.0.insert(key.to_owned(), Was { at: now, percent: h.percent, low: h.percent.is_some_and(|p| p <= LOW) });
-            return (h.there && !first).then_some(News::Here);
-        };
-        if !h.there {
-            return None;
-        }
-        let back = !h.sleeps && !first && now.saturating_sub(was.at) >= Self::GONE;
-        let low = !was.low && turned_low(was.percent, h.percent, h.charging);
-        was.low = (was.low || low) && !h.charging && h.percent.is_none_or(|p| p < LOW + Self::CHARGED);
-        (was.at, was.percent) = (now, h.percent.or(was.percent));
-        if low {
-            return Some(News::Low);
-        }
-        back.then_some(News::Here)
-    }
 }
 
 /// How soon before an appointment that comes first, in minutes.
@@ -436,8 +378,8 @@ mod tests {
         let p = Places::of(&now(&[Music, Downloads]));
         assert_eq!(p.pill, [Downloads, Music]);
         assert!(p.bubbles.is_empty());
-        let p = Places::of(&now(&[Messages, Music, Timer, Downloads, Voice, Devices]));
-        assert_eq!((p.pill.as_slice(), p.bubbles.as_slice(), p.waiting.as_slice()), (&[Voice, Timer][..], &[Downloads, Music][..], &[Messages, Devices][..]));
+        let p = Places::of(&now(&[Messages, Music, Timer, Downloads, Voice, Charging]));
+        assert_eq!((p.pill.as_slice(), p.bubbles.as_slice(), p.waiting.as_slice()), (&[Voice, Timer][..], &[Downloads, Music][..], &[Messages, Charging][..]));
         assert_eq!(p.all().count(), 6, "nobody is lost");
         assert!(Places::of(&[]).is_empty());
     }
@@ -588,47 +530,6 @@ mod tests {
         assert_eq!(read(&toml::to_string(&n).unwrap()), n);
     }
 
-    #[test]
-    fn a_mouse_that_wakes_up_is_no_news() {
-        let mouse = |there| Heard { percent: Some(80), charging: false, there, sleeps: true };
-        let mut k = Known::default();
-        assert_eq!(k.hear("m", mouse(true), true, 0), None, "it was there already");
-        // It sleeps and wakes all day, for a minute or for hours.
-        for t in 1..200u64 {
-            assert_eq!(k.hear("m", mouse(t % 3 == 0), false, t * 900), None, "{t}");
-        }
-        // Another one is plugged in: said once.
-        assert_eq!(k.hear("n", mouse(true), false, 200_000), Some(News::Here));
-        assert_eq!(k.hear("n", mouse(false), false, 200_090), None);
-        assert_eq!(k.hear("n", mouse(true), false, 200_180), None);
-        // One that sleeps at the start is known as well.
-        let mut k = Known::default();
-        assert_eq!((k.hear("m", mouse(false), true, 0), k.hear("m", mouse(true), false, 90)), (None, None));
-    }
-    #[test]
-    fn a_headset_is_told_when_it_was_really_gone() {
-        let headset = |there| Heard { percent: Some(80), charging: false, there, sleeps: false };
-        let mut k = Known::default();
-        k.hear("h", headset(true), true, 0);
-        // One answer came too late.
-        assert_eq!((k.hear("h", headset(false), false, 90), k.hear("h", headset(true), false, 180)), (None, None));
-        assert_eq!(k.hear("h", headset(false), false, 270), None);
-        assert_eq!(k.hear("h", headset(true), false, 1000), Some(News::Here));
-        // Nobody looked for an hour, as during a game.
-        assert_eq!((k.hear("h", headset(true), true, 9000), k.hear("h", headset(true), false, 9090)), (None, None));
-    }
-    #[test]
-    fn a_low_battery_is_told_once_until_it_is_charged() {
-        let at = |percent, charging| Heard { percent: Some(percent), charging, there: true, sleeps: true };
-        let mut k = Known::default();
-        let mut say = |p, c, t| k.hear("m", at(p, c), false, t);
-        say(20, false, 0);
-        assert_eq!(say(15, false, 90), Some(News::Low));
-        // The numbers go up and down a little.
-        assert_eq!([say(16, false, 180), say(15, false, 270), say(17, false, 360), say(14, false, 450)], [None; 4]);
-        assert_eq!([say(14, true, 540), say(60, true, 630), say(60, false, 720)], [None; 3]);
-        assert_eq!(say(15, false, 9000), Some(News::Low));
-    }
     #[test]
     fn a_battery_is_told_once() {
         assert!(turned_low(Some(16), Some(15), false) && turned_low(Some(80), Some(3), false));

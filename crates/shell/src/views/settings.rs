@@ -29,6 +29,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Islands => (g::ISLANDS, tr("Islands")),
         Page::Apps => (g::APPS, tr("Apps and windows")),
         Page::Home => (g::HOME, tr("Home panel")),
+        Page::Notch => ('\u{E90E}', tr("Motion island")),
         Page::Quick => (g::SLIDERS, tr("Quick settings")),
         Page::Search => (g::SEARCH, tr("Start and search")),
         Page::Alerts => (g::BELL, tr("Notifications")),
@@ -438,6 +439,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "switcher.by_click",
             "switcher.this_screen",
         ],
+        Page::Notch => &["notch.on", "notch.show", "notch.screens", "notch.when", "notch.seconds", "notch.hover", "notch.bar_too", "notch.games", "notch.small", "notch.look", "notch.size"],
         Page::Home => &[
             "home.media",
             "home.timer",
@@ -519,6 +521,7 @@ fn page_rows(l: &mut List, p: Page) {
         Page::Islands => islands(l),
         Page::Apps => apps(l),
         Page::Home => home(l),
+        Page::Notch => notch(l),
         Page::Quick => quick(l),
         Page::Search => search(l),
         Page::Alerts => alerts(l),
@@ -1024,6 +1027,42 @@ fn switcher(l: &mut List) {
     l.toggle(tr("Choose only by click"), tr("Pointing at a window does not select it"), cfg.switcher.by_click, |c| c.switcher.by_click ^= true);
 }
 
+/// The island at the top of the screen.
+fn notch(l: &mut List) {
+    use smooth_core::notch::{Activity, Look as Kind, Notch, Screens, Small, When};
+    let st = l.ui.st;
+    let cfg = &st.cfg;
+    l.toggle(tr("Motion island"), tr("At the top of the screen, for what goes on right now"), cfg.notch.on, |c| c.notch.on ^= true);
+    if !cfg.notch.on && l.find.is_none() {
+        return;
+    }
+    l.section(tr("What it shows"));
+    for a in Activity::ALL.iter().copied() {
+        l.switch(super::notch::name(a), "", cfg.notch.show.contains(&a), Act::Set(Rc::new(move |c| c.notch.toggle(a))));
+    }
+    l.toggle(tr("Keep it all on the bar, too"), tr("Otherwise it moves up from the bar and the pill"), cfg.notch.bar_too, |c| c.notch.bar_too ^= true);
+    l.section(tr("Where and when"));
+    l.pick(tr("Show it on"), "", picks!(cfg.notch.screens, notch.screens; tr("Main screen") => Screens::Main, tr("Screen in use") => Screens::Active, tr("Every screen") => Screens::Every));
+    l.toggle(tr("Come down for the pointer"), tr("Rest it at the middle of the upper edge"), cfg.notch.hover, |c| c.notch.hover ^= true);
+    let hint = match cfg.notch.when {
+        When::Running => tr("While something runs, else nothing"),
+        When::Always => tr("With nothing running it shows the time"),
+        When::News => tr("It comes when something begins or changes, then hides behind the edge"),
+    };
+    l.pick(tr("When it is there"), hint, picks!(cfg.notch.when, notch.when; tr("While something runs") => When::Running, tr("Always") => When::Always, tr("Only for news") => When::News));
+    let secs = [5u32, 10, 20, 30].map(|n| (format!("{n} s"), cfg.notch.seconds == n, Act::Set(Rc::new(move |c: &mut Config| c.notch.seconds = n))));
+    l.choose(tr("How long it stays"), tr("For news, and when it says something"), &secs);
+    l.toggle(tr("Calls over full screen"), tr("Everything else waits until a game or a video is over"), cfg.notch.games, |c| c.notch.games ^= true);
+    l.section(tr("Appearance"));
+    l.pick(
+        tr("What the pill shows"),
+        tr("With icons only, it says for a moment what is new"),
+        picks!(cfg.notch.small, notch.small; tr("Icons only") => Small::Icons, tr("Icons and text") => Small::Text),
+    );
+    l.pick(tr("Background"), "", picks!(cfg.notch.look, notch.look; tr("Black") => Kind::Black, tr("Glass") => Kind::Glass));
+    let (least, most) = Notch::SIZE;
+    l.amount(tr("Size"), &smooth_core::i18n::percent((cfg.notch.size * 100.0).round() as u8), (cfg.notch.size - least) / (most - least), Slide::Notch);
+}
 fn home(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;

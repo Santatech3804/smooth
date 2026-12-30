@@ -710,6 +710,19 @@ impl App {
                 self.st.download_open = key;
                 self.dirty |= topic::VIEW;
             }
+            Act::Notch(d) => self.notch_do(d, at),
+            Act::VoiceMute(m) => {
+                if let Some(c) = &mut self.st.voice {
+                    c.muted = m;
+                }
+                let _ = self.to.voice.send(smooth_platform::voice::Cmd::Mute(m));
+                self.dirty |= topic::VIEW;
+            }
+            Act::VoiceOpen => {
+                if let Some(id) = self.st.voice.as_ref().map(|c| self.st.app_of(c.exe.clone())) {
+                    self.show(&id);
+                }
+            }
             Act::DownloadPause(key, pause) => {
                 let _ = self.to.downloads.send(smooth_platform::loads::Cmd::Pause(key, pause));
             }

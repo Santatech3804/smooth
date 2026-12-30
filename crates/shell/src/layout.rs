@@ -5,6 +5,7 @@ use crate::views::bar;
 use smooth_compose::painter::Shared;
 use smooth_core::config::{AtRest, Bar, Corner, Edge, Island, Zone};
 use smooth_core::layout::{fit_apps, grow, make_room, rows, Item, Placed, Seat};
+use smooth_core::notch::Activity;
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
 
@@ -42,7 +43,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let (edge, margin) = (bar.edge, bar.distance);
     let (width, grown) = (edge.turn((ctx.w, ctx.h)).0, grown.filter(|_| !edge.upright()));
     // That of the downloads is only there while there are some, or while it is open.
-    let some = |i: &Island| *i != Island::Downloads || !st.downloads.is_empty() || grown.is_some_and(|g| g.0 == *i);
+    let some = |i: &Island| *i != Island::Downloads || !st.downloads.is_empty() && !st.left(Activity::Downloads) || grown.is_some_and(|g| g.0 == *i);
     let order: Vec<_> = st.islands_on(ctx.monitor).filter(some).collect();
     let at = |i: Island| order.iter().position(|o| *o == i).unwrap_or(0);
     let from_pill = |i: Island| at(i).abs_diff(at(Island::Pill));

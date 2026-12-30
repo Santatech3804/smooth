@@ -34,6 +34,13 @@ pub struct Session {
     pub muted: bool,
     pub playing: bool,
 }
+impl Session {
+    /// Is this the sound of that player? Windows names it by its program or by the id of its app.
+    pub fn is_of(&self, app: &str) -> bool {
+        let stem = std::path::Path::new(&self.exe).file_stem().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+        stem.len() > 2 && app.to_lowercase().contains(&stem)
+    }
+}
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Sound {
     pub volume: f32,

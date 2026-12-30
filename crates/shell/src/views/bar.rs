@@ -1763,6 +1763,23 @@ fn level(f: &mut Flow, v: f32, wide: f32) {
 }
 
 /// `482913` → `482 913`.
+/// In a call: a pale disc with a rim while the microphone is open and silent, a full one while somebody speaks, and a microphone
+/// that is crossed out.
+pub fn voice_dot(ui: &mut Ui, r: Rect, mic: Mic) {
+    let c = ui.c;
+    let (x, y) = (r.cx(), r.cy());
+    match mic {
+        Mic::Muted => ui.p.icon(g::MIC_OFF, r, 15.0, c.bad),
+        Mic::Open => {
+            ui.p.circle(x, y, 7.5, c.good.alpha(0.35));
+            ui.p.ring(x, y, 7.5, 1.5, 1.0, c.good.alpha(0.6), c.good.alpha(0.6));
+        }
+        Mic::Talking => {
+            ui.p.circle(x, y, 11.5, c.good.alpha(0.22));
+            ui.p.circle(x, y, 8.0, c.good);
+        }
+    }
+}
 pub fn spaced(d: &str) -> String {
     let n = d.chars().count();
     if n < 5 || d.contains(['-', ' ']) {

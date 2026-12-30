@@ -7,6 +7,17 @@ those who use Smooth: what they will notice, in plain words.
 
 ### New
 
+- A motion island at the top of the screen for what goes on right now: music, downloads, calls, voice chats, timers, AI agents, the next
+  appointment and more. Point at the middle of the upper edge or click it to open it. Off until you switch it on under Settings → Motion
+  island, where you also choose what it shows.
+- Downloads: a ring fills around the browser on the bar, and an island for the bar shows what browsers, game launchers and the Microsoft Store
+  are downloading, with the time left. Both are off at first, under Settings → Islands → Downloads.
+- Several islands can be put together on one piece of glass, under Settings → Islands → "Combined islands".
+- Cards on the desktop, behind all windows: clock, calendar, weather, notes, pictures, music, batteries and more. Switch them on and arrange
+  them under Settings → Desktop.
+- A calm screen while you are away: after a while without a key or the mouse the windows blur, and the bar and the cards stand out. The first
+  movement brings everything back. Under Settings → Desktop.
+- These five come from Desktopsoftware by rafatahmed210907. The motion island goes back to one that dayumcodes proposed for Smooth.
 - Other Bluetooth devices than headphones can be disconnected in quick settings, too. They connect by themselves when you switch them on.
 - When Bluetooth headphones connect, the pill shows their name and battery. One click moves the sound there, and another moves it back.
   Turn it off with "New headphones" under Settings → Notifications.

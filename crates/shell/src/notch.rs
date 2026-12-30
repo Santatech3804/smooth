@@ -1,4 +1,4 @@
-//! Utility: the island at the top of the screen: when it is there, on which screen, and what the mouse and the keyboard do
+//! The island at the top of the screen: when it is there, on which screen, and what the mouse and the keyboard do
 //! with it. What it shows is decided in `core/notch.rs`, what that looks like in `views/notch.rs`.
 //!
 //! It has two small windows of its own instead of a place in those of the bar. Those cover a whole screen, exist only on

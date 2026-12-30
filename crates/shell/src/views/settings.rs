@@ -1075,7 +1075,8 @@ fn notch(l: &mut List) {
         When::News => tr("It comes when something begins or changes, then hides behind the edge"),
     };
     l.pick(tr("When it is there"), hint, picks!(cfg.notch.when, notch.when; tr("While something runs") => When::Running, tr("Always") => When::Always, tr("Only for news") => When::News));
-    let secs = [5u32, 10, 20, 30].map(|n| (format!("{n} s"), cfg.notch.seconds == n, Act::Set(Rc::new(move |c: &mut Config| c.notch.seconds = n))));
+    let secs = [(5u32, tr("5 s")), (10, tr("10 s")), (20, tr("20 s")), (30, tr("30 s"))]
+        .map(|(n, name)| (name.to_string(), cfg.notch.seconds == n, Act::Set(Rc::new(move |c: &mut Config| c.notch.seconds = n))));
     l.choose(tr("How long it stays"), tr("For news, and when it says something"), &secs);
     l.toggle(tr("Calls over full screen"), tr("Everything else waits until a game or a video is over"), cfg.notch.games, |c| c.notch.games ^= true);
     l.section(tr("Appearance"));

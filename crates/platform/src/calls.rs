@@ -3,7 +3,7 @@
 //! Two signs are used, and nothing else. A notification (handed in with `Cmd::Note`) that says it is a call, and a small
 //! window of a calling program that holds both an accept and a decline button while that program plays a sound. Buttons
 //! are pressed through UI Automation, the way a screen reader does it, and only where it is sure which is which. Nothing
-//! of the programs is read but what is on the screen, nothing is kept, sent or written down. See `docs/calls.md`.
+//! of the programs is read but what is on the screen, nothing is kept, sent or written down. See "Calls" in `docs/DESIGN.md`.
 //!
 //! The cost: while off, nothing. While on, one out-of-context WinEvent hook for windows being shown (nothing is loaded
 //! into other programs; Windows posts the event to a thread here, which throws nearly all of them away after a few cheap

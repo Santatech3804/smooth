@@ -542,6 +542,34 @@ so they also outlive an update and a restart. The sound at the end is the alarm 
 and one that was slept through is still told while its event has not begun. An event only gets a button to join when its text holds an `https` address
 of a service known for video calls (`core/ics.rs`): a calendar may come from a stranger.
 
+## The motion island
+
+It has two small windows of its own (`shell/notch.rs`), one to be seen and one for the mouse, which are hidden while there is nothing to show. What it shows
+is decided in `core/notch.rs`: which of the things that run comes first, which stand beside it as bubbles, and whether it rests, is a pill, says something or
+is open. What it takes over leaves the bar and the pill, unless both are wanted. `--render notch-<form>` draws it (`shell/notch_picture.rs`).
+
+## Calls
+
+A call is recognised by two signs (`platform/calls.rs`): a notification that says it is one, or a small window of a program for calls that holds both an
+accept and a decline button while that program plays a sound. The buttons are pressed through UI Automation, as a screen reader does it, only when exactly
+one can be meant, and never one that turns the camera on. While this is on there is one hook for windows being shown, outside of other programs, and a look once a
+second only while something rings. Nothing is kept.
+
+## Downloads
+
+`platform/loads.rs` reads what launchers keep about their downloads, and only while the launcher runs; `platform/webload.rs` finds the size of an
+unfinished file in the notes of the browser. It looks every two seconds while something downloads, every ten while nothing does, and not at all while
+neither the island nor the ring nor the motion island wants to know. With only the ring, only the folder for downloads is looked at.
+
+## Cards and the calm screen
+
+Each card is a window of its own at the very bottom, above the desktop (`shell/cards.rs`). It is painted when what it shows has changed and somebody can
+see it: a card behind an opaque window that covers all of it waits. Places are kept from the nearest edges and in units of the screen
+(`core/desk.rs`), so they survive another resolution.
+
+When nobody has touched anything for a while (`platform/idle.rs`), a window over each screen fades in (`shell/mist.rs`) that blurs what is behind it, below the bar
+and the cards. It lets clicks through, stays away while a program asks for the display to stay on, and goes at the first movement.
+
 ## Meters
 
 One thread measures the computer, and only while a meter or its panel can be seen: every two seconds for the bar, every second for a panel, every

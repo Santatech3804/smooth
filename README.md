@@ -46,6 +46,12 @@ notification, a volume change, headphones that have just connected, a microphone
 Type to search, arrows to choose, and <kbd>Enter</kbd> puts it right where you were typing. What you use often can be kept for good.
 The text in a picture can be copied, and a link becomes a QR code for your phone. How many things stay, and for how long, is up to you.
 
+**The motion island** hangs from the top of the screen, if you switch it on: music, downloads, calls, voice chats, timers, agents and the next
+appointment, small until you point at it. It can be there while something runs, always, or only for news.
+
+**Cards on the desktop** lie behind all windows: clock, calendar, weather, notes, pictures, batteries and more, in three sizes. They can also come
+only while nobody is there, and the windows can blur then until somebody moves. All of it is under *Settings → Desktop*.
+
 **A screenshot** flies into the pill and waits there for a few seconds. Drag it straight into a chat or a folder, or point at it for a
 closer look and draw on it. If you do nothing, it goes away by itself, and is in the list if you need it later.
 A finished download can wait there in the same way, if you switch that on under *Settings → Notifications*.
@@ -294,7 +300,25 @@ it is: a script that asks them every now and then and saves the answer is enough
 and it does not belong into an address either. What `agy usage --json` of Antigravity prints is understood in the same way. Smooth does not start
 that one, because Google does not want other programs to.
 
+## Downloads
+
+A ring around the browser and an island for the bar show what is being downloaded, once they are switched on under *Settings → Islands →
+Downloads*. No account is used and nothing is put into another program. How much is known depends on what each of them keeps on your computer:
+
+| Program | Name | Percent and time left | Speed | How it is known |
+|---|---|---|---|---|
+| Brave, Chrome, Edge, Opera, Firefox | the file | if the server says how large it is | yes | the unfinished file in the Downloads folder, and the size the browser notes for it |
+| Steam | yes | yes, estimated between its own reports | yes | its manifests and its log |
+| Microsoft Store, Xbox | where Windows gives it | yes | yes | the list of installations of Windows; can be paused, too |
+| Epic Games | yes | roughly, for a new game only | what is written to the disk | its manifests and the folder of the game |
+| EA app, Ubisoft Connect, Battle.net, GOG Galaxy | only the program | no | what is written to the disk | the program writes a lot for a while |
+
+A browser that saves somewhere else than in the Downloads folder is not seen.
+
 ## Known limits
+
+- Calls are recognised by their notification, or by a small window with buttons to accept and decline. A call that is only shown inside the main
+  window of a program or in a browser tab is not noticed, and where it is not sure which button is which, the island only opens the program.
 
 - Virtual desktops and Win+Tab stay with Windows. The island for them presses its shortcuts, which does nothing while a program that runs as
   administrator is in front.
@@ -324,5 +348,9 @@ The film and the banner above are code too: see [`film`](film).
 
 The program is free software under the [GNU GPL, version 3](LICENSE). `motion`, `shapes` and `compose` can be used in anything, under
 MIT or Apache 2.0. Weather data by [Open-Meteo](https://open-meteo.com), CC BY 4.0.
+
+The motion island, the downloads, the combined islands, the cards on the desktop and the calm screen come from
+[Desktopsoftware](https://github.com/rafatahmed210907/desktopsoftware-claude) by rafatahmed210907, under the same licence. The motion island
+goes back to one that dayumcodes proposed for Smooth.
 
 Smooth is an independent project, not affiliated with or endorsed by Microsoft. Windows is a trademark of Microsoft.

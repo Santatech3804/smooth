@@ -227,6 +227,8 @@ pub enum Island {
     Tray,
     Desktops,
     ShowDesktop,
+    /// What programs are downloading. Takes no room while they are not.
+    Downloads,
 }
 
 impl Island {
@@ -246,6 +248,7 @@ impl Island {
         Island::Tray,
         Island::Desktops,
         Island::ShowDesktop,
+        Island::Downloads,
     ];
     /// Those that measure the computer.
     pub fn meter(self) -> bool {
@@ -333,6 +336,39 @@ pub struct Config {
     pub feeds: Feeds,
     pub ai: Ai,
     pub tools: Tools,
+    /// The cards on the wallpaper.
+    pub desktop: crate::desk::Desktop,
+    pub downloads: Downloads,
+    /// The island at the top of the screen.
+    pub notch: crate::notch::Notch,
+}
+
+choice!(
+    /// Who can be watched for downloads.
+    DownloadSource { Steam, Epic, Ea, Ubisoft, BattleNet, Gog, Store, Browsers }
+);
+/// What is being downloaded right now. That a file is there is up to `alerts.downloads`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Downloads {
+    #[serde(deserialize_with = "known")]
+    pub sources: Vec<DownloadSource>,
+    /// A ring around the browser on the bar that fills while it gets a file.
+    pub ring: bool,
+}
+impl Default for Downloads {
+    fn default() -> Self {
+        Self { sources: DownloadSource::ALL.to_vec(), ring: false }
+    }
+}
+impl Downloads {
+    pub fn toggle(&mut self, s: DownloadSource) {
+        if self.sources.contains(&s) {
+            self.sources.retain(|x| *x != s);
+        } else {
+            self.sources.push(s);
+        }
+    }
 }
 
 /// Something of Windows another program can stand in for.
@@ -477,6 +513,10 @@ pub struct Bar {
     pub order: Vec<Island>,
     pub left: Vec<Island>,
     pub right: Vec<Island>,
+    /// Several islands share one glass, as sections of it.
+    pub combine: bool,
+    /// Which ones. They stand next to each other in their row; `gather` sees to that.
+    pub groups: Vec<Vec<Island>>,
     /// Neither islands nor apps can be dragged to another place.
     pub locked: bool,
     pub all_screens: bool,
@@ -667,6 +707,49 @@ impl Bar {
         let at = after.and_then(|a| row.iter().position(|x| *x == a)).map_or(0, |n| n + 1);
         row.insert(at, i);
     }
+    /// The group this island is a section of.
+    pub fn group_of(&self, i: Island) -> Option<usize> {
+        self.groups.iter().position(|g| self.combine && g.contains(&i))
+    }
+    /// Are they sections of the same one?
+    pub fn together(&self, a: Island, b: Island) -> bool {
+        self.group_of(a).is_some_and(|g| self.group_of(b) == Some(g))
+    }
+    /// Make an island a section of that group, or let it stand alone. A number behind the last one begins a new group.
+    pub fn join(&mut self, i: Island, group: Option<usize>) {
+        for g in &mut self.groups {
+            g.retain(|x| *x != i);
+        }
+        if let Some(n) = group {
+            if n >= self.groups.len() {
+                self.groups.push(vec![]);
+            }
+            let n = n.min(self.groups.len() - 1);
+            self.groups[n].push(i);
+        }
+        self.gather();
+    }
+    /// Every island once, and those of a group side by side, where its first one is. One group is in one row.
+    pub fn gather(&mut self) {
+        let mut seen = std::collections::HashSet::new();
+        for g in &mut self.groups {
+            g.retain(|i| seen.insert(*i));
+        }
+        self.groups.retain(|g| !g.is_empty());
+        if !self.combine {
+            return;
+        }
+        for g in self.groups.clone() {
+            let Some(z) = Self::ZONES.into_iter().find(|z| self.row(*z).iter().any(|i| g.contains(i))) else { continue };
+            let mine: Vec<Island> = self.islands().filter(|i| g.contains(i)).collect();
+            let at = self.row(z).iter().position(|i| g.contains(i)).unwrap_or(0);
+            for z in Self::ZONES {
+                self.row_mut(z).retain(|i| !g.contains(i));
+            }
+            // Nothing before the first one is of the group.
+            self.row_mut(z).splice(at..at, mine);
+        }
+    }
     /// Which of the ready-made layouts this is, in whatever order the islands are.
     pub fn layout(&self) -> Option<Layout> {
         if self.left.is_empty() && self.right.iter().all(|i| *i == Island::ShowDesktop) {
@@ -754,6 +837,7 @@ impl Bar {
                 self.order.insert(at.min(self.order.len()), must);
             }
         }
+        self.gather();
         for s in self.screens.values_mut() {
             // The pill is what comes out when the rest of the bar is hidden.
             s.without.retain(|i| *i != Island::Pill);
@@ -1143,6 +1227,8 @@ impl Default for Bar {
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             left: vec![],
             right: vec![],
+            combine: false,
+            groups: vec![vec![Disk, Memory, Cpu]],
             locked: false,
             all_screens: true,
             screens: BTreeMap::new(),
@@ -1395,6 +1481,9 @@ impl Config {
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
             tools: section(&t, "tools"),
+            desktop: section(&t, "desktop"),
+            downloads: section(&t, "downloads"),
+            notch: section(&t, "notch"),
         };
         // Up to 0.6 there was one row, and at its end the button for the desktop went to the corner by itself.
         if t.get("bar").is_some_and(|b| b.get("right").is_none()) && c.bar.order.last() == Some(&Island::ShowDesktop) {
@@ -1444,6 +1533,10 @@ impl Config {
         self.home.remind_minutes = self.home.remind_minutes.clamp(0, 24 * 60);
         self.home.timers = self.home.timers.map(|m| m.clamp(1, 180));
         self.feeds.remember = self.feeds.remember.clamp(10, 1000);
+        let mut seen = std::collections::HashSet::new();
+        self.downloads.sources.retain(|s| seen.insert(*s as u8));
+        self.desktop.repair();
+        self.notch.repair();
     }
     /// The settings after somebody else changed the file. `None` while it is not whole: an editor may be halfway through, and a slip
     /// must not throw away what is in use.
@@ -1503,6 +1596,39 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sections_stand_side_by_side() {
+        use Island::*;
+        let read = |t: &str| Config::parse(t).bar;
+        let text = "[bar]\nleft = [\"network\"]\norder = [\"disk\", \"pill\", \"cpu\", \"apps\", \"memory\"]\nright = [\"status\"]\n";
+        let apart = read(text);
+        assert_eq!((&apart.order[..], apart.group_of(Cpu)), (&[Disk, Pill, Cpu, Apps, Memory][..], None), "switched off, nothing moves");
+        let b = read(&format!("{text}combine = true\ngroups = [[\"cpu\", \"disk\", \"memory\"], [\"network\", \"status\", \"cpu\"], [\"cpu\"]]\n"));
+        assert_eq!(b.order, [Disk, Cpu, Memory, Pill, Apps], "in the order they are in on the bar, where the first one is");
+        assert_eq!((&b.left[..], b.right.len()), (&[Network, Status][..], 0), "from both ends into one row");
+        assert_eq!(b.groups, [vec![Cpu, Disk, Memory], vec![Network, Status]], "none is in two of them");
+        assert!(b.together(Cpu, Memory) && !b.together(Cpu, Network) && !b.together(Pill, Pill));
+    }
+    #[test]
+    fn an_island_joins_a_group_and_leaves_it() {
+        use Island::*;
+        let mut b = Bar { combine: true, ..Default::default() };
+        b.join(Ai, Some(0));
+        assert_eq!(b.order, [Disk, Memory, Cpu, Ai, Status, Pill, Apps]);
+        b.join(Status, Some(9));
+        b.join(Pill, Some(1));
+        assert_eq!(b.groups, [vec![Disk, Memory, Cpu, Ai], vec![Status, Pill]]);
+        b.join(Status, None);
+        b.join(Pill, None);
+        assert_eq!((b.groups.len(), b.group_of(Pill)), (1, None));
+    }
+    #[test]
+    fn who_is_watched_for_downloads() {
+        let c = Config::parse("[downloads]\nsources = [\"battle-net\", \"torrent\", \"steam\", \"steam\"]\nring = true");
+        assert_eq!(c.downloads, Downloads { sources: vec![DownloadSource::BattleNet, DownloadSource::Steam], ring: true });
+        assert_eq!(Config::default().downloads.sources, DownloadSource::ALL);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
     #[test]
     fn a_reset_touches_only_what_it_names() {
         let mut c = Config::default();

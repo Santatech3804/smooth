@@ -152,7 +152,7 @@ impl IAudioSessionEvents_Impl for Listener_Impl {
     }
 }
 
-fn enumerator() -> Result<IMMDeviceEnumerator> {
+pub(crate) fn enumerator() -> Result<IMMDeviceEnumerator> {
     unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
 }
 /// What an output is connected to never changes, and is slow to find out.
@@ -186,7 +186,7 @@ fn microphones(e: &IMMDeviceEnumerator) -> Result<Vec<(String, IMMDevice)>> {
 }
 
 type Control = (IAudioSessionControl2, ISimpleAudioVolume, String);
-fn controls(d: &IMMDevice) -> Result<Vec<Control>> {
+pub(crate) fn controls(d: &IMMDevice) -> Result<Vec<Control>> {
     controls_of(&unsafe { d.Activate(CLSCTX_ALL, None)? })
 }
 fn controls_of(m: &IAudioSessionManager2) -> Result<Vec<Control>> {

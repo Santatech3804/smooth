@@ -616,11 +616,13 @@ pub fn file_stem(path: &str) -> String {
 
 /// Seconds since the last key press or mouse move.
 pub fn idle_seconds() -> u32 {
-    unsafe {
-        let mut i = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
-        let _ = GetLastInputInfo(&mut i);
-        windows::Win32::System::SystemInformation::GetTickCount().wrapping_sub(i.dwTime) / 1000
-    }
+    unsafe { windows::Win32::System::SystemInformation::GetTickCount() }.wrapping_sub(last_input()) / 1000
+}
+/// When that was, in milliseconds since Windows has started.
+pub fn last_input() -> u32 {
+    let mut i = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    let _ = unsafe { GetLastInputInfo(&mut i) };
+    i.dwTime
 }
 
 pub fn user_name() -> String {

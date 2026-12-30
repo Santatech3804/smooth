@@ -90,7 +90,7 @@ pub fn create(name: &str) -> Result<isize> {
 
 /// Put a picture (premultiplied BGRA) into the window, and the window where it belongs. Where the picture has nothing, the
 /// window is not there for the mouse either.
-/// Utility: `alpha`: how much of it is there, as `here` has it for the cards.
+/// `alpha`: how much of it is there, as `here` has it for the cards.
 pub fn show(h: isize, (x, y): (i32, i32), (w, high): (u32, u32), bgra: &[u8], alpha: u8) -> Result<()> {
     unsafe {
         let screen = GetDC(None);

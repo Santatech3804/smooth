@@ -1,4 +1,4 @@
-//! Utility: what the island at the top of the screen looks like. Each activity is one line with a picture, a name and a
+//! What the island at the top of the screen looks like. Each activity is one line with a picture, a name and a
 //! quieter line below it; opened, it is a small card. Which of them are shown is decided in `core/notch.rs`, when and on
 //! which screen in `shell/notch.rs`.
 //!

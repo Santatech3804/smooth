@@ -50,7 +50,8 @@ unsafe fn read(b: &[u64], len: usize) -> Vec<(u32, String, u64)> {
     let start = b.as_ptr() as *const u8;
     while at + size_of::<Raw>() <= len.min(b.len() * 8) {
         unsafe {
-            let r = &*(start.add(at) as *const Raw);
+            // Windows lays them out evenly, but nothing says that it has to.
+            let r = (start.add(at) as *const Raw).read_unaligned();
             // One that has ended is listed for as long as somebody holds on to it.
             if r.threads > 0 && !r.name.Buffer.is_null() {
                 let file = std::slice::from_raw_parts(r.name.Buffer.0, r.name.Length as usize / 2);

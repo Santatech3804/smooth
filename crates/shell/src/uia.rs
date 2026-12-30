@@ -73,39 +73,59 @@ fn snap(win: isize) -> Rc<Snap> {
     SNAPS.with_borrow(|s| s.get(&win).cloned().unwrap_or_default())
 }
 
-// Numbers for places: the surface, whether it is the scrolled part, and which one in it.
+// Numbers for places: the surface, which scrolled part it is in if any, and which one in it.
 const GROUP: usize = 0x7ffff;
 fn surface_no(s: Slot) -> usize {
     match s {
         Slot::Menu => 1,
         Slot::Sheet => 2,
         Slot::Pop => 3,
-        Slot::Bar(i) => 4 + Island::ALL.iter().position(|x| *x == i).unwrap_or(0),
+        Slot::Note => 4,
+        Slot::Bar(i) => 5 + Island::ALL.iter().position(|x| *x == i).unwrap_or(0),
     }
 }
 fn encode(s: Slot, p: Place) -> usize {
-    let (body, n) = match p {
+    let (part, n) = match p {
         Place::Chrome(n) => (0, n),
-        Place::Body(n) => (1, n),
+        Place::Body(n) => (2, n),
+        Place::Day(n) => (3, n),
     };
-    surface_no(s) << 20 | body << 19 | (n & 0x3ffff)
+    surface_no(s) << 20 | part << 18 | (n & 0x3ffff)
 }
 pub fn decode(id: usize) -> Option<(Slot, Place)> {
     let slot = match id >> 20 {
         1 => Slot::Menu,
         2 => Slot::Sheet,
         3 => Slot::Pop,
-        n => Slot::Bar(*Island::ALL.get(n.checked_sub(4)?)?),
+        4 => Slot::Note,
+        n => Slot::Bar(*Island::ALL.get(n.checked_sub(5)?)?),
     };
     let n = id & 0x3ffff;
-    Some((slot, if id >> 19 & 1 == 1 { Place::Body(n) } else { Place::Chrome(n) }))
+    let place = match id >> 18 & 3 {
+        3 => Place::Day(n),
+        2 => Place::Body(n),
+        _ => Place::Chrome(n),
+    };
+    Some((slot, place))
 }
 
+/// One piece of glass that has neither text fields nor a list.
+fn nodes(a: &App, slot: Slot, f: &crate::surface::Surface, k: f32) -> Vec<Node> {
+    let px = |r: Rect| crate::surface::px(r, k);
+    let group = surface_no(slot) << 20 | GROUP;
+    let mut out = vec![Node { id: group, parent: 0, name: crate::views::title(&a.st, &f.what), role: None, r: px(f.rect), value: 0.0, text: None, secret: false, hidden: false }];
+    for p in f.page.order() {
+        let (Some(spot), Some(r)) = (f.page.spot(p), f.page.place(p)) else { continue };
+        let name = if spot.detail.is_empty() { spot.label.clone() } else { format!("{}, {}", spot.label, spot.detail) };
+        out.push(Node { id: encode(slot, p), parent: group, name, role: Some(spot.role), r: px(r.offset(f.rect.x, f.rect.y)), value: spot.value, text: None, secret: false, hidden: false });
+    }
+    out
+}
 /// Copy what is shown now.
 pub fn publish(a: &App) {
     let all = a.screens.iter().map(|s| {
         let mut out = Snap { origin: (s.m.x, s.m.y), ..Default::default() };
-        let slots = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().chain(s.bar.iter().map(|b| Slot::Bar(b.0)));
+        let slots = [Slot::Menu, Slot::Sheet, Slot::Pop, Slot::Note].into_iter().chain(s.bar.iter().map(|b| Slot::Bar(b.0)));
         for slot in slots {
             let Some(f) = s.surface(slot).filter(|_| !matches!(slot, Slot::Bar(i) if !s.side.shows(i))) else { continue };
             let group = surface_no(slot) << 20 | GROUP;
@@ -122,7 +142,7 @@ pub fn publish(a: &App) {
                 if field.is_some() && field == a.st.field {
                     out.focus = id;
                 }
-                let hidden = matches!(p, Place::Body(_)) && !f.page.in_view(r);
+                let hidden = !f.page.in_view(p, r);
                 out.nodes.push(Node {
                     id,
                     parent: group,
@@ -141,7 +161,24 @@ pub fn publish(a: &App) {
         }
         (s.input, Rc::new(out))
     });
-    let all: HashMap<_, _> = all.collect();
+    // The island at the top of the screen has windows of its own.
+    let above = a.notch.shown().map(|w| {
+        let nodes = w.parts.iter().flat_map(|(slot, f)| nodes(a, *slot, f, w.k)).collect();
+        (w.win, Rc::new(Snap { origin: w.origin, nodes, focus: w.focus.map_or(0, |(slot, p)| encode(slot, p)) }))
+    });
+    // So have the cards on the desktop.
+    let cards = a.desk_shown().map(|(win, r, k, name, out)| {
+        let group = surface_no(Slot::Pop) << 20 | GROUP;
+        let px = |r: Rect| crate::surface::px(r, k);
+        let node = |id, parent, name, role, r, value| Node { id, parent, name, role, r, value, text: None, secret: false, hidden: false };
+        let mut nodes = vec![node(group, 0, name, None, px(smooth_core::rect(0.0, 0.0, r.w / k, r.h / k)), 0.0)];
+        nodes.extend(out.spots.iter().enumerate().map(|(n, s)| {
+            let name = if s.detail.is_empty() { s.label.clone() } else { format!("{}, {}", s.label, s.detail) };
+            node(encode(Slot::Pop, Place::Chrome(n)), group, name, Some(s.role), px(s.r), s.value)
+        }));
+        (win, Rc::new(Snap { origin: (r.x as i32, r.y as i32), nodes, focus: 0 }))
+    });
+    let all: HashMap<_, _> = all.chain(above).chain(cards).collect();
     SNAPS.set(all);
     // The keyboard stays in the field while the arrows move through a list: say what is chosen.
     let chosen = match a.panel() {
@@ -168,12 +205,21 @@ pub fn announce(a: &App, text: &str) {
         }
     }
 }
-fn listening() -> bool {
+pub fn listening() -> bool {
     unsafe { UiaClientsAreListening().as_bool() }
 }
 /// The keyboard is somewhere else now.
 pub fn focused(a: &App) {
     let Some((win, slot, p)) = a.focus else { return };
+    if listening() {
+        publish(a);
+        let it: IRawElementProviderSimple = Item { win, id: encode(slot, p) }.into();
+        unsafe {
+            let _ = UiaRaiseAutomationEvent(&it, UIA_AutomationFocusChangedEventId);
+        }
+    }
+}
+pub fn focused_in(a: &App, win: isize, slot: Slot, p: Place) {
     if listening() {
         publish(a);
         let it: IRawElementProviderSimple = Item { win, id: encode(slot, p) }.into();
@@ -312,7 +358,7 @@ impl IRawElementProviderSimple_Impl for Item_Impl {
             (UIA_InvokePatternId, Some(Role::Button | Role::Radio(_))) => IInvokeProvider::from(self.again()).cast(),
             (UIA_TogglePatternId, Some(Role::Toggle(_))) => IToggleProvider::from(self.again()).cast(),
             (UIA_SelectionItemPatternId, Some(Role::Radio(_))) => ISelectionItemProvider::from(self.again()).cast(),
-            (UIA_RangeValuePatternId, Some(Role::Slider)) => IRangeValueProvider::from(self.again()).cast(),
+            (UIA_RangeValuePatternId, Some(Role::Slider | Role::Progress)) => IRangeValueProvider::from(self.again()).cast(),
             (UIA_ValuePatternId, Some(Role::Field)) => IValueProvider::from(self.again()).cast(),
             _ => nothing(),
         }
@@ -328,6 +374,7 @@ impl IRawElementProviderSimple_Impl for Item_Impl {
                     Some(Role::Toggle(_)) => UIA_CheckBoxControlTypeId,
                     Some(Role::Radio(_)) => UIA_RadioButtonControlTypeId,
                     Some(Role::Slider) => UIA_SliderControlTypeId,
+                    Some(Role::Progress) => UIA_ProgressBarControlTypeId,
                     Some(Role::Field) => UIA_EditControlTypeId,
                 }
                 .0,
@@ -427,7 +474,7 @@ impl IRangeValueProvider_Impl for Item_Impl {
         self.get(|n| (n.value as f64 * 100.0).round())
     }
     fn IsReadOnly(&self) -> Result<BOOL> {
-        Ok(false.into())
+        self.get(|n| BOOL::from(n.role == Some(Role::Progress)))
     }
     fn Maximum(&self) -> Result<f64> {
         Ok(100.0)
@@ -460,9 +507,9 @@ mod tests {
     use super::*;
     #[test]
     fn numbers_lead_back_to_places() {
-        let slots = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().chain(Island::ALL.iter().map(|i| Slot::Bar(*i)));
+        let slots = [Slot::Menu, Slot::Sheet, Slot::Pop, Slot::Note].into_iter().chain(Island::ALL.iter().map(|i| Slot::Bar(*i)));
         for s in slots {
-            for p in [Place::Chrome(0), Place::Chrome(7), Place::Body(0), Place::Body(900)] {
+            for p in [Place::Chrome(0), Place::Chrome(7), Place::Body(0), Place::Body(900), Place::Day(0), Place::Day(12)] {
                 assert_eq!(decode(encode(s, p)), Some((s, p)));
             }
         }
